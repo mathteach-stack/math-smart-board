@@ -1,0 +1,231 @@
+import type { GraphView } from './lib/graphing';
+import type { Point } from './lib/geometry';
+
+export type TabId =
+  | 'board' | 'expressions' | 'algebra' | 'geometry' | 'graph'
+  | 'three' | 'animation' | 'assistant' | 'worksheet' | 'projects';
+
+export type Numerals = 'fa' | 'en';
+export type UserRole = 'teacher' | 'student';
+export type FontSize = 'sm' | 'md' | 'lg';
+
+export interface Settings {
+  role: UserRole;
+  numerals: Numerals;
+  fontSize: FontSize;
+  highContrast: boolean;
+  colorBlind: boolean;
+}
+
+export type BoardElementType = 'path' | 'line' | 'rect' | 'ellipse' | 'text' | 'formula' | 'image';
+
+export interface BoardElement {
+  id: string;
+  type: BoardElementType;
+  color: string;
+  strokeWidth: number;
+  opacity?: number;
+  visible: boolean;
+  points?: { x: number; y: number }[];
+  x?: number;
+  y?: number;
+  x2?: number;
+  y2?: number;
+  w?: number;
+  h?: number;
+  text?: string;
+  expr?: string;
+  src?: string;
+  fontSize?: number;
+}
+
+export interface BoardState {
+  elements: BoardElement[];
+  background: 'grid' | 'dots' | 'plain';
+}
+
+export interface ExpressionResult {
+  operation: string;
+  input: string;
+  text: string;
+  tex: string;
+}
+
+export interface ExpressionHistoryItem extends ExpressionResult {
+  id: string;
+  time: number;
+}
+
+export interface ExpressionSnapshot {
+  input: string;
+  latexInput: string;
+  mode: 'math' | 'latex';
+  result: ExpressionResult | null;
+}
+
+export interface ExpressionsState {
+  mode: 'math' | 'latex';
+  input: string;
+  latexInput: string;
+  result: ExpressionResult | null;
+  error: string | null;
+  history: ExpressionHistoryItem[];
+  past: ExpressionSnapshot[];
+  future: ExpressionSnapshot[];
+}
+
+export interface AlgebraState {
+  left: string;
+  right: string;
+  solution: import('./lib/algebra').Solution | null;
+  error: string | null;
+}
+
+export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular';
+export type TransformKind = 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate';
+
+export interface GeometryState {
+  shape: GeometryShape;
+  triangle: { A: Point; B: Point; C: Point };
+  circle: { O: Point; P: Point };
+  showGrid: boolean;
+  snap: boolean;
+  transform: TransformKind;
+  showMidpoints: boolean;
+  showBisector: boolean;
+}
+
+export interface GraphFunction {
+  id: string;
+  expr: string;
+  color: number;
+  visible: boolean;
+}
+
+export interface GraphState {
+  functions: GraphFunction[];
+  sliders: { a: number; b: number; c: number };
+  view: GraphView;
+  showGrid: boolean;
+  inequality: { enabled: boolean; text: string };
+}
+
+export type SolidKind = 'cube' | 'cuboid' | 'prism' | 'pyramid' | 'cylinder' | 'cone' | 'sphere';
+
+export interface ThreeState {
+  solid: SolidKind;
+  size: number;
+  height: number;
+  depth: number;
+  color: string;
+  autoRotate: boolean;
+  wireframe: boolean;
+  crossSection: boolean;
+  showNet: boolean;
+}
+
+export type AnimationTemplateId = 'equation' | 'squareIdentity' | 'factoring' | 'reflect' | 'rotate' | 'translate';
+
+export interface AnimationState {
+  templateId: AnimationTemplateId;
+  speed: number;
+  repeat: boolean;
+  visible: { stages: boolean; labels: boolean; axes: boolean };
+  custom: import('./lib/algebra').Solution | null;
+}
+
+export type QuestionType = 'mcq' | 'truefalse' | 'blank' | 'descriptive';
+export type Grade = '7' | '8' | '9';
+
+export interface WorksheetQuestion {
+  id: string;
+  type: QuestionType;
+  prompt: string;
+  options: string[];
+  answer: string;
+  alternatives?: string[];
+  hint?: string;
+  explanation?: string;
+}
+
+export interface Worksheet {
+  id: string;
+  title: string;
+  grade: Grade;
+  subject: string;
+  instructions: string;
+  teacherNotes: string;
+  questions: WorksheetQuestion[];
+  showAnswerKey: boolean;
+}
+
+export interface ChatFormula {
+  label?: string;
+  tex: string;
+}
+
+export interface AssistantAction {
+  type: 'animateEquation' | 'openAlgebra' | 'addToBoard' | 'openWorksheet' | 'openTab';
+  label: string;
+  payload?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  formulas?: ChatFormula[];
+  actions?: AssistantAction[];
+  time: number;
+  source?: 'local' | 'online';
+  error?: boolean;
+}
+
+export interface PracticeQuestion {
+  prompt: string;
+  hint?: string;
+  answer: string;
+  type: QuestionType;
+}
+
+export interface AssistantState {
+  messages: ChatMessage[];
+  online: boolean;
+  lastPractice: PracticeQuestion[];
+}
+
+export interface AppState {
+  version: 1;
+  board: BoardState;
+  expressions: ExpressionsState;
+  algebra: AlgebraState;
+  geometry: GeometryState;
+  graph: GraphState;
+  three: ThreeState;
+  animation: AnimationState;
+  assistant: AssistantState;
+  worksheet: Worksheet;
+  settings: Settings;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  grade: Grade;
+  subject: string;
+  createdAt: number;
+  updatedAt: number;
+  data: AppState;
+}
+
+export interface AppContextValue {
+  state: AppState;
+  update: (patch: Partial<AppState>) => void;
+  notify: (message: string, type?: 'success' | 'info' | 'error') => void;
+  persian: boolean;
+  goToTab: (tab: TabId) => void;
+  saveProjectAs: (name: string) => Promise<void>;
+  projectVersion: number;
+  addBoardFormula: (expr: string, label?: string) => void;
+  animateEquation: (equation: string) => void;
+}
