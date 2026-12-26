@@ -1,0 +1,752 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  Triangle, Circle as CircleIcon, Workflow, CornerDownLeft, Grid3X3, Magnet, Play, Pause,
+  RotateCcw, Shapes, Activity, Info, Eye
+} from 'lucide-react';
+import { useApp } from '../../context';
+import type { GeometryShape, GeometryState, TransformKind } from '../../types';
+import type { Point } from '../../lib/geometry';
+import {
+  angleDeg, distance, distancePointToLine, lineIntersection, midpoint, perpendicularFoot, polygonSignedArea,
+  reflectOrigin, reflectXAxis, reflectYAxis, rotatePoint, snapPoint, translatePoint, triangleArea, triangleFromPoints, trianglePerimeter
+} from '../../lib/geometry';
+import { MathText } from '../../components/MathText';
+
+const VIEW = { xMin: -2, xMax: 12, yMin: -2, yMax: 9, scale: 50, left: 30, top: 5, width: 760, height: 560 };
+const SNAP_STEP = 0.5;
+
+type DragKind = 'A' | 'B' | 'C' | 'O' | 'P';
+
+const SHAPES: { id: GeometryShape; label: string; icon: typeof Triangle; hint: string }[] = [
+  { id: 'triangle', label: 'مثلث پویا', icon: Triangle, hint: 'رأس‌های A، B و C را بکش' },
+  { id: 'circle', label: 'دایره', icon: CircleIcon, hint: 'مرکز O را جابه‌جا کن یا P را روی دایره بلغزان' },
+  { id: 'parallel', label: 'خط موازی', icon: Workflow, hint: 'خط AB و نقطه C؛ خط موازی از C می‌گذرد' },
+  { id: 'perpendicular', label: 'خط عمود', icon: CornerDownLeft, hint: 'خط AB و نقطه C؛ خط عمود از C می‌گذرد' }
+];
+
+const TRANSFORMS: { id: TransformKind; label: string }[] = [
+  { id: 'none', label: 'بدون تبدیل' },
+  { id: 'reflectX', label: 'تقارن نسبت به محور xها' },
+  { id: 'reflectY', label: 'تقارن نسبت به محور yها' },
+  { id: 'origin', label: 'تقارن نسبت به مبدأ' },
+  { id: 'rotate90', label: 'دوران ۹۰ درجه حول مبدأ' },
+  { id: 'rotate180', label: 'دوران ۱۸۰ درجه حول مبدأ' },
+  { id: 'translate', label: 'انتقال با بردار (۲، ۱)' }
+];
+
+function toPx(p: Point) {
+  return { x: VIEW.left + (p.x - VIEW.xMin) * VIEW.scale, y: VIEW.top + (VIEW.yMax - p.y) * VIEW.scale };
+}
+
+function fromPx(px: number, py: number): Point {
+  return { x: VIEW.xMin + (px - VIEW.left) / VIEW.scale, y: VIEW.yMax - (py - VIEW.top) / VIEW.scale };
+}
+
+function clampWorld(p: Point): Point {
+  return { x: Math.max(VIEW.xMin + 0.2, Math.min(VIEW.xMax - 0.2, p.x)), y: Math.max(VIEW.yMin + 0.2, Math.min(VIEW.yMax - 0.2, p.y)) };
+}
+
+function numStr(v: number, digits = 2): string {
+  const rounded = Math.abs(v) < 1e-10 ? 0 : Number(v.toFixed(digits));
+  return String(rounded);
+}
+
+function lineExpr(m: number, b: number): string {
+  if (Math.abs(m) < 1e-10) return `y = ${numStr(b)}`;
+  const mPart = Math.abs(m - 1) < 1e-10 ? 'x' : Math.abs(m + 1) < 1e-10 ? '-x' : `${numStr(m)}x`;
+  if (Math.abs(b) < 1e-10) return `y = ${mPart}`;
+  return `y = ${mPart} ${b > 0 ? '+' : '-'} ${numStr(Math.abs(b))}`;
+}
+
+function verticalExpr(x: number): string {
+  return `x = ${numStr(x)}`;
+}
+
+function transformPoint(p: Point, kind: TransformKind, t: number): Point {
+  switch (kind) {
+    case 'reflectX': {
+      const target = reflectXAxis(p);
+      return { x: p.x, y: p.y + (target.y - p.y) * t };
+    }
+    case 'reflectY': {
+      const target = reflectYAxis(p);
+      return { x: p.x + (target.x - p.x) * t, y: p.y };
+    }
+    case 'origin':
+      return rotatePoint(p, 180 * t);
+    case 'rotate90':
+      return rotatePoint(p, 90 * t);
+    case 'rotate180':
+      return rotatePoint(p, 180 * t);
+    case 'translate':
+      return translatePoint(p, 2 * t, 1 * t);
+    default:
+      return p;
+  }
+}
+
+function extendToPx(p: Point, dx: number, dy: number): [Point, Point] {
+  const m = Math.hypot(dx, dy) || 1;
+  const ux = dx / m;
+  const uy = dy / m;
+  const far = 40;
+  return [toPx({ x: p.x - ux * far, y: p.y - uy * far }), toPx({ x: p.x + ux * far, y: p.y + uy * far })];
+}
+
+function unitPx(from: { x: number; y: number }, to: { x: number; y: number }) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const m = Math.hypot(dx, dy) || 1;
+  return { x: dx / m, y: dy / m };
+}
+
+export function GeometryTab() {
+  const { state, update, notify, persian } = useApp();
+  const geo = state.geometry;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<DragKind | null>(null);
+  const [dragging, setDragging] = useState<DragKind | null>(null);
+  const [transformT, setTransformT] = useState(0);
+  const [transformPlaying, setTransformPlaying] = useState(false);
+
+  const F = (v: number, digits = 2) => {
+    if (!Number.isFinite(v)) return '—';
+    const text = Number(v.toFixed(digits));
+    return (persian ? text.toLocaleString('fa-IR', { maximumFractionDigits: digits, useGrouping: false }) : text.toLocaleString('en-US', { maximumFractionDigits: digits, useGrouping: false })).replace(/[\u200e\u200f]/g, '');
+  };
+
+  const setGeo = (patch: Partial<GeometryState>) => update({ geometry: { ...geo, ...patch } });
+  const { A, B, C } = geo.triangle;
+  const { O, P } = geo.circle;
+
+  const tri = useMemo(() => triangleFromPoints(A, B, C), [A, B, C]);
+  const degenerate = Math.abs(polygonSignedArea([A, B, C])) < 0.02;
+
+  // Transform playback (linear steps of ~25ms; stops at t = 1).
+  useEffect(() => {
+    if (!transformPlaying) return;
+    if (transformT >= 1) { setTransformPlaying(false); return; }
+    const timer = window.setTimeout(() => setTransformT((t) => Math.min(1, t + 0.022)), 24);
+    return () => window.clearTimeout(timer);
+  }, [transformPlaying, transformT]);
+
+  const changeShape = (shape: GeometryShape) => {
+    dragRef.current = null;
+    setDragging(null);
+    setGeo({ shape });
+  };
+
+  const chooseTransform = (transform: TransformKind) => {
+    setTransformT(0);
+    setTransformPlaying(false);
+    setGeo({ transform });
+  };
+
+  const startDrag = (e: ReactPointerEvent, kind: DragKind) => {
+    e.stopPropagation();
+    e.preventDefault();
+    dragRef.current = kind;
+    setDragging(kind);
+    try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+    if (kind === 'P') {
+      try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+    }
+  };
+
+  const onSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const kind = dragRef.current;
+    if (!kind) return;
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const raw = fromPx(((e.clientX - rect.left) / rect.width) * VIEW.width, ((e.clientY - rect.top) / rect.height) * VIEW.height);
+
+    if (geo.shape === 'circle' && (kind === 'O' || kind === 'P')) {
+      const current = state.geometry.circle;
+      if (kind === 'P') {
+        // P is constrained to the circle: only its angle changes, radius stays constant.
+        const radius = Math.max(0.2, distance(current.O, current.P));
+        let dx = raw.x - current.O.x;
+        let dy = raw.y - current.O.y;
+        let m = Math.hypot(dx, dy);
+        if (m < 0.05) { dx = current.P.x - current.O.x; dy = current.P.y - current.O.y; m = radius; }
+        const nextP = { x: current.O.x + (dx / m) * radius, y: current.O.y + (dy / m) * radius };
+        setGeo({ circle: { ...current, P: nextP } });
+      } else {
+        // Moving the center translates the whole circle, so the radius constraint is preserved.
+        const delta = { x: raw.x - current.O.x, y: raw.y - current.O.y };
+        let nextO = { x: current.O.x + delta.x, y: current.O.y + delta.y };
+        let nextP = { x: current.P.x + delta.x, y: current.P.y + delta.y };
+        const minX = Math.min(nextO.x, nextP.x);
+        const maxX = Math.max(nextO.x, nextP.x);
+        const minY = Math.min(nextO.y, nextP.y);
+        const maxY = Math.max(nextO.y, nextP.y);
+        let shiftX = 0;
+        let shiftY = 0;
+        if (minX < VIEW.xMin + 0.2) shiftX = VIEW.xMin + 0.2 - minX;
+        if (maxX > VIEW.xMax - 0.2) shiftX = VIEW.xMax - 0.2 - maxX;
+        if (minY < VIEW.yMin + 0.2) shiftY = VIEW.yMin + 0.2 - minY;
+        if (maxY > VIEW.yMax - 0.2) shiftY = VIEW.yMax - 0.2 - maxY;
+        nextO = { x: nextO.x + shiftX, y: nextO.y + shiftY };
+        nextP = { x: nextP.x + shiftX, y: nextP.y + shiftY };
+        setGeo({ circle: { O: nextO, P: nextP } });
+      }
+      return;
+    }
+
+    const point = geo.snap ? snapPoint(raw, SNAP_STEP) : raw;
+    if (kind === 'A') setGeo({ triangle: { ...geo.triangle, A: clampWorld(point) } });
+    else if (kind === 'B') setGeo({ triangle: { ...geo.triangle, B: clampWorld(point) } });
+    else if (kind === 'C') setGeo({ triangle: { ...geo.triangle, C: clampWorld(point) } });
+  };
+
+  const endDrag = (e: ReactPointerEvent<SVGSVGElement>) => {
+    dragRef.current = null;
+    setDragging(null);
+    try { svgRef.current?.releasePointerCapture(e.pointerId); } catch { /* optional */ }
+  };
+
+  const changeRadius = (value: number) => {
+    const radius = Math.max(0.2, distance(O, P));
+    const dx = P.x - O.x;
+    const dy = P.y - O.y;
+    const m = Math.hypot(dx, dy) || 1;
+    let nextP = { x: O.x + (dx / m) * value, y: O.y + (dy / m) * value };
+    // Keep the circle inside the visible board by shifting the center if needed.
+    const nx = O.x + (dx / m) * value;
+    const ny = O.y + (dy / m) * value;
+    let shiftX = 0;
+    let shiftY = 0;
+    if (Math.min(O.x, nx) < VIEW.xMin + 0.2) shiftX = VIEW.xMin + 0.2 - Math.min(O.x, nx);
+    if (Math.max(O.x, nx) > VIEW.xMax - 0.2) shiftX = VIEW.xMax - 0.2 - Math.max(O.x, nx);
+    if (Math.min(O.y, ny) < VIEW.yMin + 0.2) shiftY = VIEW.yMin + 0.2 - Math.min(O.y, ny);
+    if (Math.max(O.y, ny) > VIEW.yMax - 0.2) shiftY = VIEW.yMax - 0.2 - Math.max(O.y, ny);
+    const nextO = { x: O.x + shiftX, y: O.y + shiftY };
+    nextP = { x: nextP.x + shiftX, y: nextP.y + shiftY };
+    setGeo({ circle: { O: nextO, P: nextP } });
+  };
+
+  // ---------- derived drawing data ----------
+  const gridLines = useMemo(() => {
+    const lines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
+    for (let x = VIEW.xMin; x <= VIEW.xMax; x++) {
+      const a = toPx({ x, y: VIEW.yMin });
+      const b = toPx({ x, y: VIEW.yMax });
+      lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, major: x === 0 });
+    }
+    for (let y = VIEW.yMin; y <= VIEW.yMax; y++) {
+      const a = toPx({ x: VIEW.xMin, y });
+      const b = toPx({ x: VIEW.xMax, y });
+      lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, major: y === 0 });
+    }
+    return lines;
+  }, []);
+
+  const axisX = toPx({ x: 0, y: 0 });
+  const xTicks = Array.from({ length: VIEW.xMax - VIEW.xMin + 1 }, (_, i) => VIEW.xMin + i).filter((v) => v !== 0 && v % 2 === 0);
+  const yTicks = Array.from({ length: VIEW.yMax - VIEW.yMin + 1 }, (_, i) => VIEW.yMin + i).filter((v) => v !== 0 && v % 2 === 0);
+
+  const px = { A: toPx(A), B: toPx(B), C: toPx(C), O: toPx(O), P: toPx(P) };
+
+  const angleAt = (vertex: Point, p1: Point, p2: Point) => {
+    const v = toPx(vertex);
+    const a = toPx(p1);
+    const b = toPx(p2);
+    const u1 = unitPx(v, a);
+    const u2 = unitPx(v, b);
+    const r = 25;
+    const start = { x: v.x + u1.x * r, y: v.y + u1.y * r };
+    const end = { x: v.x + u2.x * r, y: v.y + u2.y * r };
+    const cross = u1.x * u2.y - u1.y * u2.x;
+    const sweep = cross > 0 ? 1 : 0;
+    const bis = { x: u1.x + u2.x, y: u1.y + u2.y };
+    const bm = Math.hypot(bis.x, bis.y) || 1;
+    const label = { x: v.x + (bis.x / bm) * (r + 19), y: v.y + (bis.y / bm) * (r + 19) };
+    return { d: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} A ${r} ${r} 0 0 ${sweep} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`, label };
+  };
+
+  const sideLabelPos = (p: Point, q: Point) => {
+    const m = midpoint(p, q);
+    const mp = toPx(m);
+    const centroidPx = { x: (px.A.x + px.B.x + px.C.x) / 3, y: (px.A.y + px.B.y + px.C.y) / 3 };
+    const u = unitPx(centroidPx, mp);
+    return { x: mp.x + u.x * 18, y: mp.y + u.y * 18 + 4 };
+  };
+
+  const perpInfo = useMemo(() => {
+    const dx = B.x - A.x;
+    const dy = B.y - A.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) return null;
+    const m = dy / dx;
+    const vertical = Math.abs(dx) < 1e-9;
+    const foot = perpendicularFoot(C, A, B);
+    const dist = distancePointToLine(C, A, B);
+    let perpExpr: string;
+    if (vertical) perpExpr = `y = ${numStr(C.y)}`;
+    else if (Math.abs(dy) < 1e-9) perpExpr = verticalExpr(C.x);
+    else perpExpr = lineExpr(-1 / m, C.y - (-1 / m) * C.x);
+    return {
+      dx, dy, len, m, vertical, foot, dist,
+      baseExpr: vertical ? verticalExpr(A.x) : lineExpr(m, A.y - m * A.x),
+      parallelExpr: vertical ? verticalExpr(C.x) : lineExpr(m, C.y - m * C.x),
+      perpExpr,
+      baseSlopeText: vertical ? 'تعریف‌نشده (خط قائم)' : F(m)
+    };
+  }, [A, B, C, persian]);
+
+  const midpoints = useMemo(() => ({
+    D: midpoint(A, B), E: midpoint(B, C), Fm: midpoint(C, A)
+  }), [A, B, C]);
+
+  const circum = useMemo(() => {
+    if (degenerate) return null;
+    const D = midpoint(A, B);
+    const E = midpoint(B, C);
+    const d1 = { x: -(B.y - A.y), y: B.x - A.x };
+    const d2 = { x: -(C.y - B.y), y: C.x - B.x };
+    const center = lineIntersection(D, { x: D.x + d1.x, y: D.y + d1.y }, E, { x: E.x + d2.x, y: E.y + d2.y });
+    if (!center) return null;
+    return { center, radius: distance(center, A), D, E, d1, d2 };
+  }, [A, B, C, degenerate]);
+
+  const circleRadius = distance(O, P);
+  const circleOpacity = geo.shape === 'circle' ? 1 : 0;
+  const ghostPoints = useMemo(() => {
+    if (geo.transform === 'none') return null;
+    return [transformPoint(A, geo.transform, transformT), transformPoint(B, geo.transform, transformT), transformPoint(C, geo.transform, transformT)] as const;
+  }, [A, B, C, geo.transform, transformT]);
+  const ghostFinal = useMemo(() => {
+    if (geo.transform === 'none') return null;
+    return [transformPoint(A, geo.transform, 1), transformPoint(B, geo.transform, 1), transformPoint(C, geo.transform, 1)] as const;
+  }, [A, B, C, geo.transform]);
+
+  const PointHandle = ({ kind, p, label, className }: { kind: DragKind; p: Point; label: string; className: string }) => {
+    const pos = toPx(p);
+    return (
+      <g
+        className={`geo-point ${className} ${dragging === kind ? 'dragging' : ''}`}
+        transform={`translate(${pos.x} ${pos.y})`}
+        onPointerDown={(e) => startDrag(e, kind)}
+        role="slider"
+        aria-label={`نقطه ${label}`}
+        aria-valuetext={`x=${F(p.x, 1)}, y=${F(p.y, 1)}`}
+      >
+        <circle r={22} className="geo-point-hit" />
+        <circle r={9} className="geo-point-ring" />
+        <circle r={5.5} className="geo-point-core" />
+        <text y={-17} textAnchor="middle" className="geo-point-label" style={{ direction: 'ltr' }}>{label}</text>
+      </g>
+    );
+  };
+
+  const transformLabel = TRANSFORMS.find((t) => t.id === geo.transform)?.label ?? '';
+  const shapeInfo = SHAPES.find((s) => s.id === geo.shape)!;
+
+  const parallelPoint = { x: C.x, y: C.y };
+  const baseDir = { x: B.x - A.x, y: B.y - A.y };
+  const perpDir = { x: -(B.y - A.y), y: B.x - A.x };
+
+  const renderGrid = () => geo.showGrid && (
+    <g className="geo-grid" aria-hidden="true">
+      {gridLines.map((line, i) => (
+        <line key={i} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} className={line.major ? 'geo-axis-line' : 'geo-grid-line'} />
+      ))}
+      {xTicks.map((x) => (
+        <text key={`x${x}`} x={toPx({ x, y: 0 }).x} y={toPx({ x, y: 0 }).y + 20} textAnchor="middle" className="geo-tick">{F(x, 0)}</text>
+      ))}
+      {yTicks.map((y) => (
+        <text key={`y${y}`} x={toPx({ x: 0, y }).x - 9} y={toPx({ x: 0, y }).y + 4} textAnchor="end" className="geo-tick">{F(y, 0)}</text>
+      ))}
+      <text x={toPx({ x: VIEW.xMax, y: 0 }).x - 18} y={toPx({ x: VIEW.xMax, y: 0 }).y - 10} className="geo-axis-name" style={{ direction: 'ltr' }}>x</text>
+      <text x={toPx({ x: 0, y: VIEW.yMax }).x + 12} y={toPx({ x: 0, y: VIEW.yMax }).y + 18} className="geo-axis-name" style={{ direction: 'ltr' }}>y</text>
+    </g>
+  );
+
+  const renderTriangle = () => (
+    <g>
+      {!degenerate && (
+        <polygon points={`${px.A.x},${px.A.y} ${px.B.x},${px.B.y} ${px.C.x},${px.C.y}`} className="geo-triangle-fill" />
+      )}
+      <line x1={px.A.x} y1={px.A.y} x2={px.B.x} y2={px.B.y} className="geo-side side-ab" />
+      <line x1={px.B.x} y1={px.B.y} x2={px.C.x} y2={px.C.y} className="geo-side side-bc" />
+      <line x1={px.C.x} y1={px.C.y} x2={px.A.x} y2={px.A.y} className="geo-side side-ca" />
+
+      {!degenerate && (
+        <>
+          {[
+            { key: 'A', v: A, p1: B, p2: C, value: tri.angles.A },
+            { key: 'B', v: B, p1: A, p2: C, value: tri.angles.B },
+            { key: 'C', v: C, p1: A, p2: B, value: tri.angles.C }
+          ].map(({ key, v, p1, p2, value }) => {
+            const arc = angleAt(v, p1, p2);
+            return (
+              <g key={`angle-${key}`} className={`geo-angle angle-${key}`}>
+                <path d={arc.d} fill="none" />
+                <text x={arc.label.x} y={arc.label.y} textAnchor="middle" className="geo-angle-label">{F(value, 1)}°</text>
+              </g>
+            );
+          })}
+          {[
+            { p: A, q: B, value: tri.sides.AB, cls: 'side-ab' },
+            { p: B, q: C, value: tri.sides.BC, cls: 'side-bc' },
+            { p: C, q: A, value: tri.sides.CA, cls: 'side-ca' }
+          ].map(({ p, q, value, cls }) => {
+            const lp = sideLabelPos(p, q);
+            return <text key={cls} x={lp.x} y={lp.y} textAnchor="middle" className={`geo-side-label ${cls}`}>{F(value, 1)}</text>;
+          })}
+        </>
+      )}
+
+      {geo.showMidpoints && (
+        <g className="geo-midpoints">
+          {!degenerate && (
+            <polygon
+              points={`${toPx(midpoints.D).x},${toPx(midpoints.D).y} ${toPx(midpoints.E).x},${toPx(midpoints.E).y} ${toPx(midpoints.Fm).x},${toPx(midpoints.Fm).y}`}
+              className="geo-medial-triangle"
+            />
+          )}
+          {[{ p: midpoints.D, l: 'D' }, { p: midpoints.E, l: 'E' }, { p: midpoints.Fm, l: 'F' }].map(({ p, l }) => {
+            const pos = toPx(p);
+            return (
+              <g key={l} className="geo-midpoint">
+                <circle cx={pos.x} cy={pos.y} r={5} />
+                <text x={pos.x} y={pos.y - 11} textAnchor="middle">{l}</text>
+              </g>
+            );
+          })}
+        </g>
+      )}
+
+      {geo.showBisector && circum && (
+        <g className="geo-bisectors">
+          {[extendToPx(circum.D, circum.d1.x, circum.d1.y), extendToPx(circum.E, circum.d2.x, circum.d2.y)].map(([p1, p2], i) => (
+            <line key={i} x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="geo-bisector-line" />
+          ))}
+          {Number.isFinite(circum.radius) && (() => {
+            const c = toPx(circum.center);
+            return <circle cx={c.x} cy={c.y} r={circum.radius * VIEW.scale} className="geo-circumcircle" />;
+          })()}
+          <g transform={`translate(${toPx(circum.center).x} ${toPx(circum.center).y})`} className="geo-circumcenter">
+            <circle r={5} /><text y={16} textAnchor="middle">O</text>
+          </g>
+        </g>
+      )}
+
+      {ghostPoints && geo.transform !== 'none' && (
+        <g className="geo-ghost" opacity={transformT > 0.005 ? 1 : 0.25}>
+          <polygon
+            points={ghostPoints.map((p) => { const q = toPx(p); return `${q.x},${q.y}`; }).join(' ')}
+            className="geo-ghost-shape"
+          />
+          {ghostPoints.map((p, i) => {
+            const q = toPx(p);
+            return <text key={i} x={q.x + 8} y={q.y - 8} className="geo-ghost-label">{['A′', 'B′', 'C′'][i]}</text>;
+          })}
+        </g>
+      )}
+
+      <PointHandle kind="A" p={A} label="A" className="pt-a" />
+      <PointHandle kind="B" p={B} label="B" className="pt-b" />
+      <PointHandle kind="C" p={C} label="C" className="pt-c" />
+    </g>
+  );
+
+  const renderCircle = () => {
+    const o = toPx(O);
+    const r = circleRadius * VIEW.scale;
+    const p = toPx(P);
+    const tangentDir = { x: -(P.y - O.y), y: P.x - O.x };
+    const t1 = toPx({ x: P.x - tangentDir.x, y: P.y - tangentDir.y });
+    const t2 = toPx({ x: P.x + tangentDir.x, y: P.y + tangentDir.y });
+    return (
+      <g>
+        <circle cx={o.x} cy={o.y} r={r} className="geo-circle" />
+        <line x1={o.x} y1={o.y} x2={p.x} y2={p.y} className="geo-radius-line" />
+        {geo.showBisector && (
+          <g className="geo-tangent-group">
+            <line x1={t1.x} y1={t1.y} x2={t2.x} y2={t2.y} className="geo-tangent-line" />
+            <text x={t2.x - 48} y={t2.y - 12} className="geo-tangent-label">خط مماس</text>
+            <path
+              d={(() => {
+                const vx = unitPx(p, o);
+                const tx = unitPx(p, t2);
+                const s = 14;
+                return `M ${p.x + vx.x * s} ${p.y + vx.y * s} L ${p.x + vx.x * s + tx.x * s} ${p.y + vx.y * s + tx.y * s} L ${p.x + tx.x * s} ${p.y + tx.y * s}`;
+              })()}
+              className="geo-right-angle"
+            />
+          </g>
+        )}
+        <PointHandle kind="O" p={O} label="O" className="pt-o" />
+        <PointHandle kind="P" p={P} label="P" className="pt-p" />
+        <text x={midpoint(toPx(O), toPx(P)).x} y={midpoint(toPx(O), toPx(P)).y - 10} textAnchor="middle" className="geo-side-label side-ab">{F(circleRadius, 1)}</text>
+      </g>
+    );
+  };
+
+  const renderParallel = () => {
+    if (!perpInfo) return null;
+    const [b1, b2] = extendToPx(A, baseDir.x, baseDir.y);
+    const [l1, l2] = extendToPx(parallelPoint, baseDir.x, baseDir.y);
+    // A corresponding-angle arc at C to show equal angles visually.
+    const u = { x: baseDir.x / perpInfo.len, y: baseDir.y / perpInfo.len };
+    const pC = toPx(C);
+    const arcR = 24;
+    const direction = { x: -u.x, y: u.y }; // screen-space direction along the base line (y is flipped)
+    const start = { x: pC.x - direction.x * arcR, y: pC.y - direction.y * arcR };
+    const end = { x: pC.x, y: pC.y - arcR };
+    return (
+      <g>
+        <line x1={b1.x} y1={b1.y} x2={b2.x} y2={b2.y} className="geo-line-base" />
+        <line x1={l1.x} y1={l1.y} x2={l2.x} y2={l2.y} className="geo-line-parallel" />
+        <path d={`M ${start.x} ${start.y} A ${arcR} ${arcR} 0 0 1 ${end.x} ${end.y}`} className="geo-parallel-arc" />
+        <text x={pC.x + 30} y={pC.y - 8} className="geo-inline-note">زاویه متناظر برابر</text>
+        <PointHandle kind="A" p={A} label="A" className="pt-a" />
+        <PointHandle kind="B" p={B} label="B" className="pt-b" />
+        <PointHandle kind="C" p={C} label="C" className="pt-c" />
+      </g>
+    );
+  };
+
+  const renderPerpendicular = () => {
+    if (!perpInfo) return null;
+    const [b1, b2] = extendToPx(A, baseDir.x, baseDir.y);
+    const [p1, p2] = extendToPx(C, perpDir.x, perpDir.y);
+    const Fp = perpInfo.foot;
+    const fp = toPx(Fp);
+    const u1 = unitPx(fp, toPx(C)); // from foot to C in pixels
+    const u2 = unitPx(fp, toPx(B));
+    const s = 13;
+    const square = [
+      { x: fp.x + u1.x * s, y: fp.y + u1.y * s },
+      { x: fp.x + u1.x * s + u2.x * s, y: fp.y + u1.y * s + u2.y * s },
+      { x: fp.x + u2.x * s, y: fp.y + u2.y * s }
+    ];
+    return (
+      <g>
+        <line x1={b1.x} y1={b1.y} x2={b2.x} y2={b2.y} className="geo-line-base" />
+        <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} className="geo-line-perpendicular" />
+        <line x1={fp.x} y1={fp.y} x2={toPx(C).x} y2={toPx(C).y} className="geo-height-line" />
+        <polyline points={square.map((p) => `${p.x},${p.y}`).join(' ')} className="geo-right-angle" />
+        <g className="geo-foot" transform={`translate(${fp.x} ${fp.y})`}>
+          <circle r={4.5} /><text y={18} textAnchor="middle">H</text>
+        </g>
+        <PointHandle kind="A" p={A} label="A" className="pt-a" />
+        <PointHandle kind="B" p={B} label="B" className="pt-b" />
+        <PointHandle kind="C" p={C} label="C" className="pt-c" />
+      </g>
+    );
+  };
+
+  return (
+    <div className="tab-panel geo-tab">
+      <div className="page-heading">
+        <div>
+          <h1>آزمایشگاه هندسه</h1>
+          <p>شکل را با دست بکش؛ طول‌ها، زاویه‌ها و رابطه‌های هندسی خودکار به‌روز می‌شوند.</p>
+        </div>
+        <div className="heading-stats">
+          <span><Activity size={16} /> اندازه‌گیری زنده</span>
+          <span><Shapes size={16} /> قیدهای هندسی پویا</span>
+        </div>
+      </div>
+
+      <section className="card geo-toolbar">
+        <div className="shape-tabs" role="tablist" aria-label="نوع شکل هندسی">
+          {SHAPES.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" role="tab" aria-selected={geo.shape === id} className={`shape-tab ${geo.shape === id ? 'active' : ''}`} onClick={() => changeShape(id)}>
+              <Icon size={18} /><span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="geo-toggles">
+          <label className="check-chip"><input type="checkbox" checked={geo.showGrid} onChange={(e) => setGeo({ showGrid: e.target.checked })} /><Grid3X3 size={15} /> شبکه مختصات</label>
+          <label className="check-chip"><input type="checkbox" checked={geo.snap} onChange={(e) => setGeo({ snap: e.target.checked })} /><Magnet size={15} /> چسبیدن به شبکه ۰٫۵</label>
+        </div>
+      </section>
+
+      <div className="geo-layout">
+        <section className="card geo-canvas-card">
+          <div className="geo-canvas-head">
+            <span className="badge badge-primary">{shapeInfo.label}</span>
+            <span className="hint-text">{shapeInfo.hint}</span>
+          </div>
+          <div className="geo-canvas-wrap">
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
+              className="geo-svg"
+              onPointerMove={onSvgPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onPointerDown={(e) => { if (e.target === e.currentTarget) { /* background click: no-op */ } }}
+              role="application"
+              aria-label="بوم آزمایشگاه هندسه"
+            >
+              {renderGrid()}
+              {geo.shape === 'triangle' && renderTriangle()}
+              {geo.shape === 'circle' && renderCircle()}
+              {geo.shape === 'parallel' && renderParallel()}
+              {geo.shape === 'perpendicular' && renderPerpendicular()}
+            </svg>
+          </div>
+          {geo.shape === 'triangle' && degenerate && (
+            <div className="warning-banner"><Info size={17} /><span>سه نقطه روی یک خط راست هستند؛ مثلث تشکیل نمی‌شود. یک رأس را جابه‌جا کن.</span></div>
+          )}
+        </section>
+
+        <aside className="geo-side">
+          {geo.shape === 'triangle' && (
+            <>
+              <section className="card measure-card">
+                <div className="card-title-row"><h2><Activity size={18} /> اندازه‌گیری‌های زنده</h2><span className="badge badge-ok">به‌روزرسانی خودکار</span></div>
+                <div className="measure-grid">
+                  <div><span>ضلع AB</span><strong>{F(tri.sides.AB)}</strong></div>
+                  <div><span>ضلع BC</span><strong>{F(tri.sides.BC)}</strong></div>
+                  <div><span>ضلع CA</span><strong>{F(tri.sides.CA)}</strong></div>
+                  <div><span>زاویه A</span><strong>{F(tri.angles.A, 1)}°</strong></div>
+                  <div><span>زاویه B</span><strong>{F(tri.angles.B, 1)}°</strong></div>
+                  <div><span>زاویه C</span><strong>{F(tri.angles.C, 1)}°</strong></div>
+                  <div><span>مجموع زاویه‌ها</span><strong>{F(degenerate ? 0 : tri.angles.A + tri.angles.B + tri.angles.C, 1)}°</strong></div>
+                  <div><span>مساحت</span><strong>{F(tri.area)}</strong></div>
+                  <div><span>محیط</span><strong>{F(tri.perimeter)}</strong></div>
+                </div>
+                <div className="coords-row">
+                  <span dir="ltr">A({F(A.x, 1)}, {F(A.y, 1)})</span>
+                  <span dir="ltr">B({F(B.x, 1)}, {F(B.y, 1)})</span>
+                  <span dir="ltr">C({F(C.x, 1)}, {F(C.y, 1)})</span>
+                </div>
+                {!degenerate && (
+                  <div className="formula-inline">
+                    <MathText tex="S = \\frac{1}{2} b h" />
+                    <span className="hint-text">مساحت با قاعده AB و ارتفاع وارد بر آن: {F(0.5 * tri.sides.AB * (2 * tri.area / tri.sides.AB))}</span>
+                  </div>
+                )}
+              </section>
+
+              <section className="card">
+                <div className="card-title-row"><h2><Eye size={18} /> ساخت‌های هندسی</h2></div>
+                <label className="switch-row compact">
+                  <input type="checkbox" checked={geo.showMidpoints} onChange={(e) => setGeo({ showMidpoints: e.target.checked })} />
+                  <span><strong>وسط ضلع‌ها و مثلث میانی</strong><small>نقاط D، E و F وسط ضلع‌ها را نشان می‌دهد؛ مثلث DEF با مثلث ABC متشابه است.</small></span>
+                </label>
+                <label className="switch-row compact">
+                  <input type="checkbox" checked={geo.showBisector} onChange={(e) => setGeo({ showBisector: e.target.checked })} />
+                  <span><strong>عمودمنصف‌ها و دایره محیطی</strong><small>عمودمنصف دو ضلع رسم می‌شود؛ محل برخورد آن‌ها مرکز دایره گذرنده از سه رأس است.</small></span>
+                </label>
+                {circum && geo.showBisector && (
+                  <p className="hint-text">مرکز دایره محیطی: <span dir="ltr">O({F(circum.center.x, 1)}, {F(circum.center.y, 1)})</span> • شعاع: {F(circum.radius)}</p>
+                )}
+              </section>
+
+              <section className="card transform-card">
+                <div className="card-title-row"><h2><RotateCcw size={18} /> تبدیل‌های هندسی</h2></div>
+                <select className="input" value={geo.transform} onChange={(e) => chooseTransform(e.target.value as TransformKind)} aria-label="نوع تبدیل هندسی">
+                  {TRANSFORMS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+                {geo.transform !== 'none' ? (
+                  <>
+                    <div className="transform-controls">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => { if (transformT >= 1) setTransformT(0); setTransformPlaying((p) => !p); }}>
+                        {transformPlaying ? <Pause size={16} /> : <Play size={16} />} {transformPlaying ? 'توقف' : 'پخش تبدیل'}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setTransformPlaying(false); setTransformT(0); }}><RotateCcw size={16} /> بازنشانی</button>
+                    </div>
+                    <label className="field-label">
+                      <span>پیشرفت تبدیل: {F(transformT * 100, 0)}٪</span>
+                      <input type="range" min={0} max={1} step={0.01} value={transformT} onChange={(e) => { setTransformPlaying(false); setTransformT(Number(e.target.value)); }} />
+                    </label>
+                    <p className="hint-text">
+                      {transformLabel}: شکل نارنجی تصویر مثلث تحت تبدیل است. طول ضلع‌ها و زاویه‌ها در تبدیل‌های انتقال، دوران و تقارن حفظ می‌شوند.
+                    </p>
+                    {ghostFinal && transformT > 0.02 && (
+                      <div className="coords-row">
+                        <span dir="ltr">A′({F(ghostFinal[0].x, 1)}, {F(ghostFinal[0].y, 1)})</span>
+                        <span dir="ltr">B′({F(ghostFinal[1].x, 1)}, {F(ghostFinal[1].y, 1)})</span>
+                        <span dir="ltr">C′({F(ghostFinal[2].x, 1)}, {F(ghostFinal[2].y, 1)})</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="hint-text">یک تبدیل انتخاب کن تا تصویر متحرک مثلث را ببینی؛ می‌توانی با لغزنده، تبدیل را قدم‌به‌قدم جلو ببری.</p>
+                )}
+              </section>
+            </>
+          )}
+
+          {geo.shape === 'circle' && (
+            <>
+              <section className="card measure-card">
+                <div className="card-title-row"><h2><CircleIcon size={18} /> اندازه‌گیری‌های دایره</h2><span className="badge badge-ok">شعاع ثابت با کشیدن P</span></div>
+                <div className="measure-grid">
+                  <div><span>شعاع r</span><strong>{F(circleRadius)}</strong></div>
+                  <div><span>قطر d = ۲r</span><strong>{F(2 * circleRadius)}</strong></div>
+                  <div><span>محیط C = ۲πr</span><strong>{F(2 * Math.PI * circleRadius)}</strong></div>
+                  <div><span>مساحت S = πr²</span><strong>{F(Math.PI * circleRadius * circleRadius)}</strong></div>
+                </div>
+                <div className="coords-row">
+                  <span dir="ltr">O({F(O.x, 1)}, {F(O.y, 1)})</span>
+                  <span dir="ltr">P({F(P.x, 1)}, {F(P.y, 1)})</span>
+                </div>
+                <label className="field-label">
+                  <span>تغییر شعاع: {F(circleRadius)} واحد</span>
+                  <input type="range" min={0.5} max={6} step={0.1} value={Math.min(6, Math.max(0.5, circleRadius))} onChange={(e) => changeRadius(Number(e.target.value))} />
+                </label>
+                <div className="formula-inline">
+                  <MathText tex="C = 2\pi r \\;,\\quad S = \pi r^2" />
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-title-row"><h2><Eye size={18} /> ساخت‌های هندسی</h2></div>
+                <label className="switch-row compact">
+                  <input type="checkbox" checked={geo.showBisector} onChange={(e) => setGeo({ showBisector: e.target.checked })} />
+                  <span><strong>شعاع و خط مماس</strong><small>خط مماس بر دایره در نقطه P بر شعاع OP عمود است. P را روی دایره بلغزان و این ویژگی را ببین.</small></span>
+                </label>
+                <p className="hint-text">نقطه P با کشیدن، روی دایره می‌ماند و فقط زاویه‌اش تغییر می‌کند؛ شعاع ثابت می‌ماند. برای تغییر شعاع از لغزنده بالا استفاده کن.</p>
+              </section>
+            </>
+          )}
+
+          {(geo.shape === 'parallel' || geo.shape === 'perpendicular') && perpInfo && (
+            <section className="card measure-card">
+              <div className="card-title-row"><h2><Workflow size={18} /> رابطه خط‌ها</h2><span className="badge badge-ok">پویا</span></div>
+              <div className="line-equations">
+                <div><span>خط AB</span><MathText expr={perpInfo.baseExpr} /></div>
+                <div><span>{geo.shape === 'parallel' ? 'خط موازی از C' : 'خط عمود از C'}</span><MathText expr={geo.shape === 'parallel' ? perpInfo.parallelExpr : perpInfo.perpExpr} /></div>
+              </div>
+              <div className="measure-grid">
+                <div><span>شیب خط AB</span><strong>{perpInfo.baseSlopeText}</strong></div>
+                <div><span>{geo.shape === 'parallel' ? 'فاصله دو خط موازی' : 'فاصله C تا خط AB'}</span><strong>{F(perpInfo.dist)}</strong></div>
+              </div>
+              {geo.shape === 'perpendicular' && (
+                <div className="coords-row">
+                  <span dir="ltr">H({F(perpInfo.foot.x, 2)}, {F(perpInfo.foot.y, 2)})</span>
+                </div>
+              )}
+              <p className="hint-text">
+                {geo.shape === 'parallel'
+                  ? 'خطوط موازی شیب یکسان دارند و هیچ‌گاه یکدیگر را قطع نمی‌کنند. نقطه C را بکش؛ خط موازی همیشه موازی خط AB می‌ماند.'
+                  : 'خط عمود بر خط AB، شیبی منفیِ وارون شیب AB دارد؛ ضرب دو شیب ۱− می‌شود. پای عمود H را ببین.'}
+              </p>
+            </section>
+          )}
+          {geo.shape === 'parallel' && !perpInfo && (
+            <section className="card"><div className="warning-banner"><Info size={17} /><span>نقاط A و B یکی هستند؛ برای ساختن خط، آن‌ها را از هم جدا کن.</span></div></section>
+          )}
+          {geo.shape === 'perpendicular' && !perpInfo && (
+            <section className="card"><div className="warning-banner"><Info size={17} /><span>نقاط A و B یکی هستند؛ برای ساختن خط، آن‌ها را از هم جدا کن.</span></div></section>
+          )}
+          <section className="card tips-card">
+            <div className="card-title-row"><h2><Info size={18} /> راهنمای آزمایش</h2></div>
+            <ul className="tips-list">
+              <li>هر نقطه را با انگشت، ماوس یا قلم بکش؛ محاسبه‌ها همان لحظه تغییر می‌کنند.</li>
+              <li>در مثلث، مجموع زاویه‌ها همیشه ۱۸۰ درجه می‌ماند؛ حتی وقتی رأس‌ها را جابه‌جا می‌کنی.</li>
+              <li>قطر و محیط و مساحت دایره از شعاع محاسبه می‌شوند؛ عددها گرد شده‌اند.</li>
+              <li>برای پرسش درباره قضیه‌ها، از دستیار هوشمند کمک بگیر.</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
