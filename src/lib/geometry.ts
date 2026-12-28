@@ -3,6 +3,79 @@ export interface Point {
   y: number;
 }
 
+/** Parameters of the interactive geometric transformations. */
+export interface TransformParams {
+  angle: number;
+  cx: number;
+  cy: number;
+  dx: number;
+  dy: number;
+  scale: number;
+  axis: number;
+}
+
+export const DEFAULT_TRANSFORM_PARAMS: TransformParams = { angle: 90, cx: 4, cy: 2, dx: 2, dy: 1, scale: 1.5, axis: 5 };
+
+export type ExtendedTransformKind =
+  | 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate'
+  | 'rotateAny' | 'central' | 'reflectAxis' | 'translateVec' | 'scale';
+
+/** Reflection of p in the vertical line x = k. */
+export function reflectVerticalLine(p: Point, k: number): Point {
+  return { x: 2 * k - p.x, y: p.y };
+}
+
+/** Homothety (enlargement / reduction) of p with ratio k about center. */
+export function scalePoint(p: Point, k: number, center: Point = { x: 0, y: 0 }): Point {
+  return { x: center.x + (p.x - center.x) * k, y: center.y + (p.y - center.y) * k };
+}
+
+/** Final image of p under a transformation. */
+export function applyTransform(p: Point, kind: ExtendedTransformKind, params: TransformParams): Point {
+  switch (kind) {
+    case 'reflectX': return reflectXAxis(p);
+    case 'reflectY': return reflectYAxis(p);
+    case 'origin': return reflectOrigin(p);
+    case 'rotate90': return rotatePoint(p, 90);
+    case 'rotate180': return rotatePoint(p, 180);
+    case 'translate': return translatePoint(p, 2, 1);
+    case 'rotateAny': return rotatePoint(p, params.angle, { x: params.cx, y: params.cy });
+    case 'central': return rotatePoint(p, 180, { x: params.cx, y: params.cy });
+    case 'reflectAxis': return reflectVerticalLine(p, params.axis);
+    case 'translateVec': return translatePoint(p, params.dx, params.dy);
+    case 'scale': return scalePoint(p, params.scale, { x: params.cx, y: params.cy });
+    default: return p;
+  }
+}
+
+/**
+ * Position of p at animation time t in [0, 1].
+ * Rotations grow their angle, translations and scaling grow their vector / ratio;
+ * reflections move along the straight segment to the mirrored point.
+ */
+export function transformPartial(p: Point, kind: ExtendedTransformKind, t: number, params: TransformParams): Point {
+  const k = Math.max(0, Math.min(1, t));
+  switch (kind) {
+    case 'reflectX': case 'reflectY': case 'origin': case 'reflectAxis': {
+      const target = applyTransform(p, kind, params);
+      return { x: p.x + (target.x - p.x) * k, y: p.y + (target.y - p.y) * k };
+    }
+    case 'rotate90': return rotatePoint(p, 90 * k);
+    case 'rotate180': return rotatePoint(p, 180 * k);
+    case 'rotateAny': return rotatePoint(p, params.angle * k, { x: params.cx, y: params.cy });
+    case 'central': return rotatePoint(p, 180 * k, { x: params.cx, y: params.cy });
+    case 'translate': return translatePoint(p, 2 * k, 1 * k);
+    case 'translateVec': return translatePoint(p, params.dx * k, params.dy * k);
+    case 'scale': return scalePoint(p, 1 + (params.scale - 1) * k, { x: params.cx, y: params.cy });
+    default: return p;
+  }
+}
+
+/** True when the transformation keeps all lengths and angles (an isometry). */
+export function isRigidTransform(kind: ExtendedTransformKind): boolean {
+  return kind !== 'scale' && kind !== 'none';
+}
+
 export const distance = (a: Point, b: Point): number => Math.hypot(b.x - a.x, b.y - a.y);
 
 export const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });

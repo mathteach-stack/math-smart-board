@@ -1,10 +1,11 @@
-import type { AppState, Project } from '../types';
+import type { AppState, Grade, Project } from '../types';
 import { hydrateState } from './defaults';
 
 const DB_NAME = 'riazi-smart-board-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const PROJECTS = 'projects';
 const KV = 'kv';
+const LIBRARY = 'library';
 const FALLBACK_PROJECTS = 'riazi.projects.fallback';
 const FALLBACK_CURRENT = 'riazi.current.fallback';
 
@@ -19,6 +20,7 @@ function openDatabase(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV, { keyPath: 'key' });
+      if (!db.objectStoreNames.contains(LIBRARY)) db.createObjectStore(LIBRARY, { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('باز کردن پایگاه داده ممکن نشد.'));
@@ -139,6 +141,70 @@ export async function loadCurrentState(): Promise<AppState | null> {
     // Ignore corrupted autosave data.
   }
   return null;
+}
+
+/** A PDF book uploaded by the teacher for the smart math library. */
+export interface LibraryFileRecord {
+  id: string;
+  name: string;
+  grade: Grade;
+  chapter: string;
+  size: number;
+  pages: number | null;
+  addedAt: number;
+  data: ArrayBuffer;
+}
+
+export type LibraryFileMeta = Omit<LibraryFileRecord, 'data'>;
+
+export async function listLibraryFiles(): Promise<LibraryFileMeta[]> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(LIBRARY, 'readonly');
+    const items = await requestToPromise(tx.objectStore(LIBRARY).getAll() as IDBRequest<LibraryFileRecord[]>);
+    db.close();
+    return items
+      .map(({ data: _data, ...meta }) => meta)
+      .sort((a, b) => b.addedAt - a.addedAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function getLibraryFile(id: string): Promise<LibraryFileRecord | null> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(LIBRARY, 'readonly');
+    const item = await requestToPromise(tx.objectStore(LIBRARY).get(id) as IDBRequest<LibraryFileRecord | undefined>);
+    db.close();
+    return item ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLibraryFile(record: LibraryFileRecord): Promise<void> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(LIBRARY, 'readwrite');
+    tx.objectStore(LIBRARY).put(record);
+    await txDone(tx);
+    db.close();
+  } catch {
+    throw new Error('ذخیره فایل PDF در حافظه مرورگر ممکن نشد. ممکن است فایل بزرگ باشد یا حافظه کافی نباشد.');
+  }
+}
+
+export async function deleteLibraryFile(id: string): Promise<void> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(LIBRARY, 'readwrite');
+    tx.objectStore(LIBRARY).delete(id);
+    await txDone(tx);
+    db.close();
+  } catch {
+    throw new Error('حذف فایل از کتابخانه ممکن نشد.');
+  }
 }
 
 export async function clearCurrentState(): Promise<void> {

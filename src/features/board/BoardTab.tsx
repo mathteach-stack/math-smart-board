@@ -1,21 +1,32 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   MousePointer2, Pen, Highlighter, Eraser, Type, Slash, Square, Circle as CircleIcon,
   Undo2, Redo2, Trash2, Image as ImageIcon, FileUp, Download, Eye, EyeOff,
-  ChevronUp, ChevronDown, Copy, PanelRightClose, PanelRightOpen, Layers, Sigma, Check, X, Grid3X3, Eraser as ClearIcon, Plus
+  ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Copy, Layers, Sigma, Check, X, Grid3X3, Eraser as ClearIcon, Plus,
+  ZoomIn, ZoomOut, Maximize, Minimize, Scale, Shapes, LineChart, Box, RotateCcw, FlaskConical, Palette, Play,
+  Bot, BookOpen, FolderOpen, Settings as SettingsIcon, Pin, PinOff, PenLine, Info, Move
 } from 'lucide-react';
 import { useApp } from '../../context';
-import type { BoardElement } from '../../types';
+import type { AppState, BoardBackground, BoardElement, BoardPage, GeometryShape, SolidKind, TransformKind, AnimationTemplateId } from '../../types';
 import { uid } from '../../lib/defaults';
 import { expressionToTex, mathErrorMessage } from '../../lib/coreMath';
-import { equationToTex } from '../../lib/algebra';
+import { equationToTex, solveEquation, type Solution } from '../../lib/algebra';
 import { distancePointToLine, type Point } from '../../lib/geometry';
 import { MathText } from '../../components/MathText';
+import { HandwritingPad } from '../lab/HandwritingPad';
+import {
+  activeBoardPage, createBoardPage, duplicateBoardPage, faDigits, pageTitle, patchActiveElements
+} from '../../lib/boardPages';
 
 type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse';
+type LeftCat = 'draw' | 'expressions' | 'algebra' | 'geometry' | 'graphs' | 'three' | 'transforms' | 'mathlab';
+type RightCat = 'layers' | 'pages' | 'props' | 'animation' | 'assistant' | 'library' | 'projects' | 'settings';
 
 const BOARD_W = 1200;
 const BOARD_H = 720;
+// Narrow phones, plus phones turned to landscape (wide but short). The same query is used in
+// styles.css so the drawers, bottom toolbar and board fit follow the phone's rotation.
+const MOBILE_QUERY = '(max-width: 820px), (orientation: landscape) and (max-height: 540px) and (max-width: 1024px)';
 const TOOL_LABELS: Record<Tool, string> = {
   select: 'انتخاب و جابه‌جایی', pen: 'قلم', highlighter: 'هایلایت', eraser: 'پاک‌کن',
   text: 'متن', line: 'پاره‌خط', rect: 'مستطیل', ellipse: 'دایره'
@@ -28,6 +39,85 @@ const ELEMENT_LABELS: Record<BoardElement['type'], string> = {
   path: 'خط آزاد', line: 'پاره‌خط', rect: 'مستطیل', ellipse: 'دایره', text: 'متن', formula: 'فرمول', image: 'تصویر'
 };
 const SWATCHES = ['#1e293b', '#4338ca', '#0d9488', '#dc2626', '#d97706', '#7c3aed', '#facc15', '#ec4899'];
+
+const LEFT_CATS: { id: LeftCat; label: string; icon: typeof Pen }[] = [
+  { id: 'draw', label: 'ابزارهای رسم', icon: Pen },
+  { id: 'expressions', label: 'عبارت‌های ریاضی', icon: Sigma },
+  { id: 'algebra', label: 'جبر و معادله', icon: Scale },
+  { id: 'geometry', label: 'ابزارهای هندسه', icon: Shapes },
+  { id: 'graphs', label: 'نمودارها', icon: LineChart },
+  { id: 'three', label: 'فضای سه‌بعدی', icon: Box },
+  { id: 'transforms', label: 'تبدیل‌های هندسی', icon: RotateCcw },
+  { id: 'mathlab', label: 'آزمایشگاه ریاضی', icon: FlaskConical }
+];
+
+const RIGHT_CATS: { id: RightCat; label: string; icon: typeof Pen }[] = [
+  { id: 'layers', label: 'مدیریت اشیا و لایه‌ها', icon: Layers },
+  { id: 'pages', label: 'صفحه‌های تخته', icon: Copy },
+  { id: 'props', label: 'تنظیمات اشکال و عبارت‌ها', icon: Palette },
+  { id: 'animation', label: 'کنترل انیمیشن', icon: Play },
+  { id: 'assistant', label: 'دستیار هوشمند', icon: Bot },
+  { id: 'library', label: 'کتابخانه ریاضی', icon: BookOpen },
+  { id: 'projects', label: 'مدیریت پروژه‌ها', icon: FolderOpen },
+  { id: 'settings', label: 'تنظیمات تخته', icon: SettingsIcon }
+];
+
+const GEOMETRY_SHAPES: { id: GeometryShape; label: string }[] = [
+  { id: 'triangle', label: 'مثلث پویا' }, { id: 'circle', label: 'دایره' },
+  { id: 'parallel', label: 'خط موازی' }, { id: 'perpendicular', label: 'خط عمود' }
+];
+const TRANSFORM_QUICK: { id: TransformKind; label: string }[] = [
+  { id: 'rotateAny', label: 'دوران حول مرکز دلخواه' }, { id: 'central', label: 'تقارن مرکزی' },
+  { id: 'reflectAxis', label: 'تقارن نسبت به خط قائم' }, { id: 'translateVec', label: 'انتقال با بردار' },
+  { id: 'scale', label: 'بزرگ‌نمایی / کوچک‌نمایی' }, { id: 'rotate90', label: 'دوران ۹۰° حول مبدأ' },
+  { id: 'reflectX', label: 'تقارن نسبت به محور xها' }, { id: 'origin', label: 'تقارن نسبت به مبدأ' }
+];
+const SOLIDS: { id: SolidKind; label: string }[] = [
+  { id: 'cube', label: 'مکعب' }, { id: 'cuboid', label: 'مکعب مستطیل' }, { id: 'prism', label: 'منشور مثلثی' },
+  { id: 'pyramid', label: 'هرم' }, { id: 'cylinder', label: 'استوانه' }, { id: 'cone', label: 'مخروط' }, { id: 'sphere', label: 'کره' }
+];
+const ANIMATION_TEMPLATES: { id: AnimationTemplateId; label: string }[] = [
+  { id: 'equation', label: 'حل معادله' }, { id: 'squareIdentity', label: 'اتحاد مربع' }, { id: 'factoring', label: 'تجزیه با کاشی' },
+  { id: 'reflect', label: 'تقارن' }, { id: 'rotate', label: 'دوران' }, { id: 'translate', label: 'انتقال' }
+];
+const FORMULA_EXAMPLES = ['(x + 1)^2', '2/3 + 1/6', 'sqrt(2)', '2x + 3 = 11'];
+const GRAPH_EXAMPLES = ['x^2', '2*x + 1', 'sin(x)', 'abs(x)'];
+
+interface WorkspacePrefs {
+  leftOpen: boolean;
+  rightOpen: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  pinned: boolean;
+  leftCat: LeftCat | null;
+  rightCat: RightCat | null;
+  zoom: number;
+}
+const PREFS_KEY = 'riazi.workspace.layout.v1';
+const DEFAULT_PREFS: WorkspacePrefs = {
+  leftOpen: false, rightOpen: false, leftWidth: 296, rightWidth: 316, pinned: true,
+  leftCat: 'draw', rightCat: 'layers', zoom: 1
+};
+
+function loadPrefs(): WorkspacePrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<WorkspacePrefs>;
+    return {
+      leftOpen: parsed.leftOpen === true,
+      rightOpen: parsed.rightOpen === true,
+      leftWidth: typeof parsed.leftWidth === 'number' ? Math.max(220, Math.min(460, parsed.leftWidth)) : DEFAULT_PREFS.leftWidth,
+      rightWidth: typeof parsed.rightWidth === 'number' ? Math.max(220, Math.min(460, parsed.rightWidth)) : DEFAULT_PREFS.rightWidth,
+      pinned: parsed.pinned !== false,
+      leftCat: LEFT_CATS.some((c) => c.id === parsed.leftCat) ? parsed.leftCat as LeftCat : 'draw',
+      rightCat: RIGHT_CATS.some((c) => c.id === parsed.rightCat) ? parsed.rightCat as RightCat : 'layers',
+      zoom: typeof parsed.zoom === 'number' ? Math.max(0.6, Math.min(2.6, parsed.zoom)) : 1
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -90,13 +180,53 @@ function shifted(el: BoardElement, dx: number, dy: number): BoardElement {
   return next;
 }
 
+const BOARD_BACKGROUNDS: { id: BoardBackground; label: string }[] = [
+  { id: 'grid', label: 'شبکه' }, { id: 'dots', label: 'نقطه‌ای' }, { id: 'ruled', label: 'خط‌دار' }, { id: 'plain', label: 'ساده' }
+];
+
+/** Small scaled preview of a page for the pages list. */
+function PagePreview({ page }: { page: BoardPage }) {
+  const visible = (page.elements ?? []).filter((el) => el.visible !== false);
+  return (
+    <svg viewBox={`0 0 ${BOARD_W} ${BOARD_H}`} className="page-preview-svg" aria-hidden="true">
+      <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="#ffffff" />
+      {visible.map((el) => {
+        switch (el.type) {
+          case 'path':
+            return <polyline key={el.id} points={(el.points ?? []).map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke={el.color} strokeWidth={el.strokeWidth} strokeOpacity={el.opacity ?? 1} strokeLinecap="round" />;
+          case 'line':
+            return <line key={el.id} x1={el.x ?? 0} y1={el.y ?? 0} x2={el.x2 ?? 0} y2={el.y2 ?? 0} stroke={el.color} strokeWidth={el.strokeWidth} strokeLinecap="round" />;
+          case 'rect':
+            return <rect key={el.id} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 0} height={el.h ?? 0} rx={10} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
+          case 'ellipse':
+            return <ellipse key={el.id} cx={(el.x ?? 0) + (el.w ?? 10)} cy={(el.y ?? 0) + (el.h ?? 10)} rx={Math.max(1, el.w ?? 10)} ry={Math.max(1, el.h ?? 10)} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
+          case 'text':
+            return <text key={el.id} x={el.x ?? 0} y={el.y ?? 0} fill={el.color} fontSize={el.fontSize ?? 36} fontWeight={700} fontFamily="Vazirmatn, Tahoma, sans-serif">{el.text}</text>;
+          case 'formula':
+            return <text key={el.id} x={el.x ?? 0} y={(el.y ?? 0) + (el.fontSize ?? 54) * 0.6} fill={el.color} fontSize={el.fontSize ?? 54} fontFamily="Vazirmatn, Tahoma, sans-serif">{el.expr}</text>;
+          case 'image':
+            return <image key={el.id} href={el.src} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 100} height={el.h ?? 100} preserveAspectRatio="xMidYMid meet" />;
+          default:
+            return null;
+        }
+      })}
+    </svg>
+  );
+}
+
 export function BoardTab() {
-  const { state, update, notify, projectVersion } = useApp();
+  const { state, update, notify, projectVersion, goToTab, addBoardFormula, animateEquation, saveProjectAs } = useApp();
   const board = state.board;
   const boardRef = useRef(board);
   boardRef.current = board;
-  const elementsRef = useRef<BoardElement[]>(board.elements);
-  elementsRef.current = board.elements;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const activePage = activeBoardPage(board);
+  const pageElements = activePage.elements;
+  const pages = board.pages;
+  const pageIndex = Math.max(0, pages.findIndex((page) => page.id === activePage.id));
+  const elementsRef = useRef<BoardElement[]>(pageElements);
+  elementsRef.current = pageElements;
   const pastRef = useRef<BoardElement[][]>([]);
   const futureRef = useRef<BoardElement[][]>([]);
 
@@ -108,24 +238,63 @@ export function BoardTab() {
   const [formulaError, setFormulaError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<BoardElement | null>(null);
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [boardWidth, setBoardWidth] = useState(900);
   const [busy, setBusy] = useState<string | null>(null);
   const [historyTick, setHistoryTick] = useState(0);
+  const [layerWidth, setLayerWidth] = useState(900);
+  const [hwOpen, setHwOpen] = useState(false);
+
+  // Workspace layout preferences (collapsed by default, saved on this device).
+  const [prefs, setPrefs] = useState<WorkspacePrefs>(() => loadPrefs());
+  const [mobile, setMobile] = useState<boolean>(() => typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches);
+  const leftOpen = prefs.leftOpen;
+  const rightOpen = prefs.rightOpen;
+  const pinned = prefs.pinned;
+  const zoom = prefs.zoom;
+  const setLayout = useCallback((patch: Partial<WorkspacePrefs>) => setPrefs((prev) => ({ ...prev, ...patch })), []);
+  useEffect(() => {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* layout prefs are best effort */ }
+  }, [prefs]);
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_QUERY);
+    const onChange = () => setMobile(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    window.addEventListener('resize', onChange);
+    window.addEventListener('orientationchange', onChange);
+    return () => {
+      mq.removeEventListener?.('change', onChange);
+      window.removeEventListener('resize', onChange);
+      window.removeEventListener('orientationchange', onChange);
+    };
+  }, []);
+
+  // Quick tools in the drawers.
+  const [quickEq, setQuickEq] = useState('2x + 3 = 11');
+  const [quickSolution, setQuickSolution] = useState<Solution | null>(null);
+  const [quickEqError, setQuickEqError] = useState<string | null>(null);
+  const [quickFn, setQuickFn] = useState('x^2');
+  const [assistantPrompt, setAssistantPrompt] = useState('');
+  const [fullscreen, setFullscreen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement>(null);
-  const artboardRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const formulaInputRef = useRef<HTMLInputElement>(null);
   const drawRef = useRef<{ mode: 'draw' | 'shape'; start: Point; pointerId: number } | null>(null);
   const eraseRef = useRef(false);
   const dragRef = useRef<{ id: string; start: Point; originalAll: BoardElement[]; original: BoardElement; moved: boolean } | null>(null);
+  const resizeRef = useRef<{ side: 'left' | 'right'; startX: number; startWidth: number } | null>(null);
 
-  const selected = board.elements.find((el) => el.id === selectedId) ?? null;
+  const selected = pageElements.find((el) => el.id === selectedId) ?? null;
+
+  const openLeft = (cat: LeftCat) => setLayout({ leftOpen: true, leftCat: cat });
+  const openRight = (cat: RightCat) => setLayout({ rightOpen: true, rightCat: cat });
+  const closeDrawers = () => setLayout({ leftOpen: false, rightOpen: false });
 
   const applyElements = useCallback((next: BoardElement[]) => {
     elementsRef.current = next;
-    update({ board: { ...boardRef.current, elements: next } });
+    boardRef.current = patchActiveElements(boardRef.current, next);
+    update({ board: boardRef.current });
   }, [update]);
 
   const commit = useCallback((next: BoardElement[]) => {
@@ -164,11 +333,93 @@ export function BoardTab() {
     setHistoryTick((t) => t + 1);
   }, [projectVersion]);
 
-  // Keep the HTML formula overlay at the same scale as the SVG viewBox.
+  // ---------- pages (each page has its own elements) ----------
+  const resetTransient = useCallback(() => {
+    pastRef.current = [];
+    futureRef.current = [];
+    dragRef.current = null;
+    drawRef.current = null;
+    setSelectedId(null);
+    setDraft(null);
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const moveBoardTo = useCallback((next: typeof board) => {
+    boardRef.current = next;
+    update({ board: next });
+  }, [update]);
+
+  const switchPage = useCallback((id: string) => {
+    const current = boardRef.current;
+    if (id === current.activePageId || !current.pages.some((page) => page.id === id)) return;
+    moveBoardTo({ ...current, activePageId: id });
+    resetTransient();
+  }, [moveBoardTo, resetTransient]);
+
+  const switchPageBy = useCallback((delta: number) => {
+    const current = boardRef.current;
+    const index = current.pages.findIndex((page) => page.id === current.activePageId);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= current.pages.length) return;
+    switchPage(current.pages[target].id);
+  }, [switchPage]);
+
+  const addPage = useCallback(() => {
+    const current = boardRef.current;
+    const page = createBoardPage(pageTitle(current.pages.length + 1));
+    moveBoardTo({ ...current, pages: [...current.pages, page], activePageId: page.id });
+    resetTransient();
+    notify(`«${page.title}» ساخته شد و باز شد.`, 'success');
+  }, [moveBoardTo, notify, resetTransient]);
+
+  const duplicatePageById = useCallback((id: string) => {
+    const current = boardRef.current;
+    const index = current.pages.findIndex((page) => page.id === id);
+    if (index < 0) return;
+    const copy = duplicateBoardPage(current.pages[index], `${current.pages[index].title} (رونوشت)`);
+    const nextPages = [...current.pages];
+    nextPages.splice(index + 1, 0, copy);
+    moveBoardTo({ ...current, pages: nextPages, activePageId: copy.id });
+    resetTransient();
+    notify(`«${copy.title}» ساخته شد.`, 'success');
+  }, [moveBoardTo, notify, resetTransient]);
+
+  const removePage = useCallback((id: string) => {
+    const current = boardRef.current;
+    if (current.pages.length <= 1) { notify('تخته باید دست‌کم یک صفحه داشته باشد.', 'info'); return; }
+    const index = current.pages.findIndex((page) => page.id === id);
+    if (index < 0) return;
+    const target = current.pages[index];
+    if (target.elements.length > 0 && !window.confirm(`«${target.title}» با ${faDigits(target.elements.length)} شیء حذف شود؟ صفحه‌های دیگر می‌مانند.`)) return;
+    const nextPages = current.pages.filter((page) => page.id !== id);
+    const wasActive = current.activePageId === id;
+    const nextActive = wasActive ? nextPages[Math.min(index, nextPages.length - 1)].id : current.activePageId;
+    moveBoardTo({ ...current, pages: nextPages, activePageId: nextActive });
+    if (wasActive) resetTransient();
+    notify(`«${target.title}» حذف شد.`, 'info');
+  }, [moveBoardTo, notify, resetTransient]);
+
+  const movePage = useCallback((id: string, direction: 'up' | 'down') => {
+    const current = boardRef.current;
+    const index = current.pages.findIndex((page) => page.id === id);
+    if (index < 0) return;
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= current.pages.length) return;
+    const nextPages = [...current.pages];
+    [nextPages[index], nextPages[target]] = [nextPages[target], nextPages[index]];
+    moveBoardTo({ ...current, pages: nextPages });
+  }, [moveBoardTo]);
+
+  const renamePage = useCallback((id: string, title: string) => {
+    const current = boardRef.current;
+    moveBoardTo({ ...current, pages: current.pages.map((page) => (page.id === id ? { ...page, title } : page)) });
+  }, [moveBoardTo]);
+
+  // Keep the HTML formula overlay at the same scale as the SVG viewBox (zoom-aware).
   useEffect(() => {
-    const node = artboardRef.current;
+    const node = layerRef.current;
     if (!node) return;
-    const measure = () => setBoardWidth(node.clientWidth || 900);
+    const measure = () => setLayerWidth(node.clientWidth || 900);
     measure();
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', measure);
@@ -177,6 +428,33 @@ export function BoardTab() {
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
+  }, []);
+
+  // Track full-screen state for the toolbar button.
+  useEffect(() => {
+    const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  // Panel width dragging.
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const r = resizeRef.current;
+      if (!r) return;
+      const delta = r.side === 'right' ? r.startX - e.clientX : e.clientX - r.startX;
+      const width = Math.round(clamp(r.startWidth + delta, 220, 460));
+      setPrefs((prev) => ({ ...prev, [r.side === 'right' ? 'rightWidth' : 'leftWidth']: width }));
+    };
+    const onUp = () => { resizeRef.current = null; };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
   }, []);
 
   const toWorld = useCallback((clientX: number, clientY: number): Point => {
@@ -229,19 +507,34 @@ export function BoardTab() {
     };
   }, [applyElements, toWorld]);
 
+  const zoomBy = useCallback((delta: number) => {
+    setPrefs((prev) => ({ ...prev, zoom: Math.round(clamp(prev.zoom + delta, 0.6, 2.6) * 100) / 100 }));
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      if (e.altKey && !mod && (key === '1' || key === '2')) {
+        e.preventDefault();
+        setPrefs((prev) => (key === '1' ? { ...prev, leftOpen: !prev.leftOpen } : { ...prev, rightOpen: !prev.rightOpen }));
+        return;
+      }
+      if (typing) return;
       if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo(); else undo();
         return;
       }
       if (mod && key === 'y') { e.preventDefault(); redo(); return; }
-      if (mod || e.altKey) return;
+      if (mod && (key === '=' || key === '+')) { e.preventDefault(); zoomBy(0.15); return; }
+      if (mod && key === '-') { e.preventDefault(); zoomBy(-0.15); return; }
+      if (mod && key === '0') { e.preventDefault(); setLayout({ zoom: 1 }); return; }
+      if (mod) return;
+      if (key === 'pageup') { e.preventDefault(); switchPageBy(-1); return; }
+      if (key === 'pagedown') { e.preventDefault(); switchPageBy(1); return; }
       if (key === 'delete' || key === 'backspace') {
         if (dragRef.current) return;
         const id = selectedId;
@@ -252,12 +545,12 @@ export function BoardTab() {
         return;
       }
       if (key === 'escape') { setSelectedId(null); return; }
-      const shortcuts: Record<string, Tool> = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', s: 'select' };
+      const shortcuts: Record<string, Tool> = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', s: 'select', l: 'line', r: 'rect', o: 'ellipse' };
       if (shortcuts[key]) chooseTool(shortcuts[key]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedId, undo, redo, commit]);
+  }, [selectedId, undo, redo, commit, zoomBy, setLayout, switchPageBy]);
 
   const onSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     const p = toWorld(e.clientX, e.clientY);
@@ -369,26 +662,32 @@ export function BoardTab() {
     dragRef.current = { id: el.id, start: toWorld(e.clientX, e.clientY), originalAll: elementsRef.current, original: el, moved: false };
   };
 
-  const selectAndMaybeDrag = (el: BoardElement): ReactPointerEvent => undefined as never;
-
-  const addFormula = () => {
-    const expr = formulaInput.trim();
-    if (!expr) { setFormulaError('یک عبارت ریاضی بنویس؛ مثلاً (x+1)^2 یا 2x+3=11.'); return; }
+  const validateFormula = (expr: string): string | null => {
     try {
       if (expr.includes('=')) equationToTex(expr); else expressionToTex(expr);
+      return null;
     } catch (error) {
-      setFormulaError(mathErrorMessage(error));
-      return;
+      return mathErrorMessage(error);
     }
+  };
+
+  const addFormulaExpr = (expr: string, quiet = false) => {
+    const trimmed = expr.trim();
+    if (!trimmed) { setFormulaError('یک عبارت ریاضی بنویس؛ مثلاً (x+1)^2 یا 2x+3=11.'); return; }
+    const err = validateFormula(trimmed);
+    if (err) { setFormulaError(err); return; }
     setFormulaError(null);
-    const offset = (board.elements.length % 6) * 26;
+    const offset = (elementsRef.current.length % 6) * 26;
     const el: BoardElement = {
       id: uid('el'), type: 'formula', color: '#312e81', strokeWidth: 2, visible: true,
-      x: 90 + offset, y: 80 + offset, expr, fontSize: 54
+      x: 90 + offset, y: 80 + offset, expr: trimmed, fontSize: 54
     };
     commit([...elementsRef.current, el]);
     setSelectedId(el.id);
+    if (!quiet) notify('فرمول روی تخته قرار گرفت.', 'success');
   };
+
+  const addFormula = () => addFormulaExpr(formulaInput);
 
   const addTextAtCenter = () => {
     const text = textValue.trim();
@@ -407,7 +706,7 @@ export function BoardTab() {
     const scale = Math.min(maxW / Math.max(1, naturalW), maxH / Math.max(1, naturalH), 1);
     const w = Math.max(60, naturalW * scale);
     const h = Math.max(40, naturalH * scale);
-    const offset = (board.elements.length % 5) * 24;
+    const offset = (elementsRef.current.length % 5) * 24;
     const el: BoardElement = {
       id: uid('el'), type: 'image', color: '#334155', strokeWidth: 0, visible: true,
       x: 80 + offset, y: 70 + offset, w, h, src
@@ -467,7 +766,7 @@ export function BoardTab() {
   };
 
   const exportBoard = async (kind: 'png' | 'svg') => {
-    const node = artboardRef.current;
+    const node = layerRef.current;
     if (!node) return;
     setBusy(kind);
     setSelectedId(null);
@@ -534,11 +833,81 @@ export function BoardTab() {
     setSelectedId(null);
   };
 
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      else notify('مرورگر شما تمام‌صفحه را پشتیبانی نمی‌کند.', 'info');
+    } catch {
+      notify('ورود به حالت تمام‌صفحه ممکن نشد.', 'error');
+    }
+  };
+
+  const startResize = (side: 'left' | 'right') => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resizeRef.current = { side, startX: e.clientX, startWidth: side === 'right' ? prefs.rightWidth : prefs.leftWidth };
+  };
+
   const strokeWidthFor = (el: BoardElement) => el.strokeWidth;
   const canUndo = pastRef.current.length > 0;
   const canRedo = futureRef.current.length > 0;
   void historyTick;
 
+  // ---------- drawer actions ----------
+  const runQuickSolve = () => {
+    try {
+      const solution = solveEquation(quickEq);
+      setQuickSolution(solution);
+      setQuickEqError(null);
+    } catch (error) {
+      setQuickSolution(null);
+      setQuickEqError(error instanceof Error ? error.message : 'حل این معادله ممکن نشد.');
+    }
+  };
+
+  const addQuickFunction = (expr?: string) => {
+    const value = (expr ?? quickFn).trim();
+    if (!value) return;
+    const graph = stateRef.current.graph;
+    if (graph.functions.length >= 6) { notify('حداکثر ۶ تابع را می‌توان هم‌زمان رسم کرد؛ یکی را از تب نمودارها حذف کن.', 'info'); return; }
+    let normalized = value.replace(/^\s*(?:f|g|y)\s*\(\s*x\s*\)\s*=\s*/i, '').replace(/^\s*y\s*=\s*/i, '');
+    normalized = normalized.replace(/^f\s*\(x\)\s*=/, '');
+    try {
+      // Validate with the expression parser used by the expression editor.
+      expressionToTex(normalized);
+    } catch {
+      notify('تابع واردشده معتبر نیست؛ مثلاً x^2 یا 2*x + 1 بنویس.', 'error');
+      return;
+    }
+    const next = { id: uid('fn'), expr: normalized, color: graph.functions.length % 4, visible: true };
+    update({ graph: { ...graph, functions: [...graph.functions, next] } });
+    setQuickFn(value);
+    notify('تابع به نمودارها اضافه شد.', 'success');
+  };
+
+  const askAssistant = (text?: string) => {
+    const prompt = (text ?? assistantPrompt).trim();
+    if (!prompt) { notify('پرسش خود را بنویس.', 'info'); return; }
+    const assistant = stateRef.current.assistant;
+    update({ assistant: { ...assistant, pendingPrompt: prompt } });
+    setAssistantPrompt('');
+    goToTab('assistant');
+  };
+
+  const quickSaveProject = async () => {
+    const name = window.prompt('نام پروژه برای ذخیره:', 'درس کلاس');
+    if (name === null) return;
+    const clean = name.trim();
+    if (!clean) { notify('نام پروژه خالی است.', 'info'); return; }
+    try {
+      await saveProjectAs(clean);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'ذخیره پروژه ممکن نشد.', 'error');
+    }
+  };
+
+  // ---------- rendering helpers ----------
   const renderSvgElement = (el: BoardElement) => {
     if (el.visible === false) return null;
     const isSelected = el.id === selectedId;
@@ -616,257 +985,647 @@ export function BoardTab() {
     return null;
   };
 
-  const reverseLayers = [...board.elements].reverse();
+  const reverseLayers = [...pageElements].reverse();
+  const settings = state.settings;
+  const activeLeft = prefs.leftCat;
+  const activeRight = prefs.rightCat;
+  const panelWidth = (side: 'left' | 'right') => (mobile ? Math.min(side === 'left' ? prefs.leftWidth : prefs.rightWidth, 340) : side === 'left' ? prefs.leftWidth : prefs.rightWidth);
+
+  const sideStyle = (side: 'left' | 'right'): CSSProperties => ({
+    ['--panel-w' as string]: `${panelWidth(side)}px`
+  } as CSSProperties);
+
+  const sideClass = (side: 'left' | 'right', open: boolean) =>
+    `ws-side ws-${side} ${open ? 'open' : 'closed'} ${pinned && !mobile ? 'pinned' : 'overlay'} ${mobile ? 'mobile' : ''}`;
 
   return (
-    <div className="tab-panel board-tab">
-      <input
-        ref={imageInputRef} type="file" accept="image/*" hidden
-        onChange={(e) => { onImageFile(e.target.files?.[0]); e.target.value = ''; }}
-      />
-      <input
-        ref={pdfInputRef} type="file" accept="application/pdf,.pdf" hidden
-        onChange={(e) => { void onPdfFile(e.target.files?.[0]); e.target.value = ''; }}
-      />
+    <div className="tab-panel board-tab ws-tab">
+      <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={(e) => { onImageFile(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void onPdfFile(e.target.files?.[0]); e.target.value = ''; }} />
 
-      <div className="board-layout">
-        {panelOpen && (
-          <aside className="board-side card no-print">
-            <div className="side-head">
-              <h3>ابزارهای تخته</h3>
-              <button type="button" className="icon-btn icon-btn-sm" onClick={() => setPanelOpen(false)} title="بستن پنل ابزار" aria-label="بستن پنل ابزار">
-                <PanelRightClose size={18} />
-              </button>
-            </div>
+      <div className="ws" dir="rtl">
+        {mobile && (leftOpen || rightOpen) && <div className="ws-backdrop no-print" onClick={closeDrawers} aria-hidden="true" />}
 
-            <div className="tool-grid">
-              {(Object.keys(TOOL_LABELS) as Tool[]).map((t) => {
-                const Icon = TOOL_ICONS[t];
-                return (
-                  <button
-                    key={t} type="button" className={`tool-btn ${tool === t ? 'active' : ''}`}
-                    onClick={() => chooseTool(t)} title={`${TOOL_LABELS[t]}${t === 'pen' ? ' (P)' : t === 'highlighter' ? ' (H)' : t === 'eraser' ? ' (E)' : t === 'text' ? ' (T)' : t === 'select' ? ' (S)' : ''}`}
-                    aria-pressed={tool === t}
-                  >
-                    <Icon size={18} /><span>{TOOL_LABELS[t]}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="side-section">
-              <div className="side-label">رنگ</div>
-              <div className="swatch-row">
-                {SWATCHES.map((c) => (
-                  <button
-                    key={c} type="button" className={`swatch ${color === c ? 'active' : ''}`} style={{ background: c }}
-                    onClick={() => setColor(c)} aria-label={`رنگ ${c}`} title={c}
-                  />
-                ))}
-                <input type="color" className="color-input" value={color} onChange={(e) => setColor(e.target.value)} title="رنگ دلخواه" aria-label="رنگ دلخواه" />
-              </div>
-              <label className="field-label">
-                <span>ضخامت قلم: {strokeWidth}</span>
-                <input type="range" min={1} max={40} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} />
-              </label>
-            </div>
-
-            <div className="side-section">
-              <div className="side-label"><Type size={15} /> نوشتن متن</div>
-              <div className="inline-field">
-                <input className="input" value={textValue} onChange={(e) => setTextValue(e.target.value)} placeholder="متن فارسی…" aria-label="متن برای تخته" />
-                <button type="button" className="btn btn-ghost btn-sm" onClick={addTextAtCenter} title="افزودن متن در وسط تخته">افزودن</button>
-              </div>
-              <p className="hint-text">با ابزار «متن» روی هر جای تخته کلیک کن تا متن همان‌جا نوشته شود.</p>
-            </div>
-
-            <div className="side-section">
-              <div className="side-label"><Sigma size={15} /> عبارت ریاضی روی تخته</div>
-              <div className="inline-field">
-                <input
-                  className={`input math-input ${formulaError ? 'invalid' : ''}`} dir="ltr" value={formulaInput}
-                  onChange={(e) => { setFormulaInput(e.target.value); setFormulaError(null); }}
-                  onKeyDown={(e) => { if (e.key === 'Enter') addFormula(); }}
-                  placeholder="(x + 1)^2" aria-label="عبارت ریاضی برای افزودن به تخته"
-                />
-                <button type="button" className="btn btn-primary btn-sm" onClick={addFormula}><Plus size={15} /> افزودن</button>
-              </div>
-              {formulaError && <p className="error-text">{formulaError}</p>}
-              {!formulaError && (
-                <div className="formula-mini-preview">
-                  <MathText expr={formulaInput || '(x+1)^2'} block />
-                </div>
-              )}
-            </div>
-
-            <div className="side-section">
-              <div className="side-label">وارد کردن فایل</div>
-              <div className="btn-row">
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => imageInputRef.current?.click()}><ImageIcon size={16} /> تصویر</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => pdfInputRef.current?.click()} disabled={busy === 'pdf'}>
-                  <FileUp size={16} /> {busy === 'pdf' ? 'در حال خواندن…' : 'PDF (صفحه اول)'}
+        {/* ============ RIGHT SIDEBAR: management & settings ============ */}
+        <aside className={`${sideClass('right', rightOpen)} no-print`} style={sideStyle('right')} aria-label="پنل مدیریت، لایه‌ها و تنظیمات" aria-hidden={!rightOpen}>
+          <div className="ws-side-inner">
+            <div className="ws-side-head">
+              <h2><Layers size={18} /> مدیریت و تنظیمات</h2>
+              <div className="ws-head-actions">
+                <button type="button" className={`icon-btn icon-btn-sm ${pinned ? 'active-pin' : ''}`} onClick={() => setLayout({ pinned: !pinned })} title={pinned ? 'پنل ثابت است؛ برای حالت شناور کلیک کن' : 'پنل شناور است؛ برای ثابت کردن کلیک کن'} aria-label={pinned ? 'ثابت کردن پنل' : 'شناور کردن پنل'} aria-pressed={pinned}>
+                  {pinned ? <Pin size={16} /> : <PinOff size={16} />}
                 </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => setLayout({ rightOpen: false })} title="بستن پنل" aria-label="بستن پنل مدیریت"><X size={17} /></button>
               </div>
-              <p className="hint-text">PDF به تصویر تبدیل و روی تخته گذاشته می‌شود؛ این کار بدون اینترنت انجام می‌شود.</p>
             </div>
-
-            <div className="side-section">
-              <div className="side-label">پس‌زمینه</div>
-              <div className="segmented segmented-sm">
-                {(['grid', 'dots', 'plain'] as const).map((bg) => (
-                  <button
-                    key={bg} type="button" className={board.background === bg ? 'active' : ''}
-                    onClick={() => update({ board: { ...board, background: bg } })}
-                  >
-                    {bg === 'grid' ? 'شبکه' : bg === 'dots' ? 'نقطه‌ای' : 'ساده'}
+            <div className="ws-side-body">
+              {RIGHT_CATS.map(({ id, label, icon: Icon }) => (
+                <div key={id} className={`ws-cat-block ${activeRight === id ? 'active' : ''}`}>
+                  <button type="button" className="ws-cat" onClick={() => setLayout({ rightCat: activeRight === id ? null : id })} aria-expanded={activeRight === id}>
+                    <Icon size={17} /><span>{label}</span>
+                    <ChevronDown size={16} className={`ws-cat-arrow ${activeRight === id ? 'open' : ''}`} />
                   </button>
-                ))}
-              </div>
-            </div>
+                  {activeRight === id && (
+                    <div className="ws-cat-body">
+                      {id === 'layers' && (
+                        <>
+                          <div className="side-label"><Layers size={15} /> لایه‌ها و اشیا ({faDigits(pageElements.length)})</div>
+                          {pageElements.length === 0 ? (
+                            <p className="hint-text">هنوز چیزی روی تخته نیست. با قلم بنویس یا یک فرمول اضافه کن.</p>
+                          ) : (
+                            <ul className="layer-list">
+                              {reverseLayers.map((el) => (
+                                <li key={el.id} className={`layer-item ${selectedId === el.id ? 'selected' : ''}`}>
+                                  <button type="button" className="layer-select" onClick={() => { setSelectedId(el.id); if (tool !== 'select') setTool('select'); }} title={elementSnippet(el)}>
+                                    <span className="layer-dot" style={{ background: el.color }} />
+                                    <span className="layer-name">{elementSnippet(el)}</span>
+                                  </button>
+                                  <button type="button" className="mini-icon" onClick={() => toggleVisible(el.id)} title={el.visible === false ? 'نمایش' : 'پنهان کردن'} aria-label="نمایش یا پنهان کردن">
+                                    {el.visible === false ? <EyeOff size={15} /> : <Eye size={15} />}
+                                  </button>
+                                  <button type="button" className="mini-icon" onClick={() => moveLayer(el.id, 'up')} title="یک لایه بالاتر" aria-label="یک لایه بالاتر"><ChevronUp size={15} /></button>
+                                  <button type="button" className="mini-icon" onClick={() => moveLayer(el.id, 'down')} title="یک لایه پایین‌تر" aria-label="یک لایه پایین‌تر"><ChevronDown size={15} /></button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-danger btn-sm" onClick={clearBoard} disabled={!pageElements.length}><ClearIcon size={15} /> پاک کردن این صفحه</button>
+                          </div>
+                        </>
+                      )}
 
-            <div className="side-section">
-              <div className="side-label"><Layers size={15} /> لایه‌ها و اشیا ({board.elements.length})</div>
-              {board.elements.length === 0 ? (
-                <p className="hint-text">هنوز چیزی روی تخته نیست. با قلم بنویس یا یک فرمول اضافه کن.</p>
-              ) : (
-                <ul className="layer-list">
-                  {reverseLayers.map((el) => (
-                    <li key={el.id} className={`layer-item ${selectedId === el.id ? 'selected' : ''}`}>
-                      <button type="button" className="layer-select" onClick={() => { setSelectedId(el.id); if (tool !== 'select') setTool('select'); }} title={elementSnippet(el)}>
-                        <span className="layer-dot" style={{ background: el.color }} />
-                        <span className="layer-name">{elementSnippet(el)}</span>
-                      </button>
-                      <button type="button" className="mini-icon" onClick={() => toggleVisible(el.id)} title={el.visible === false ? 'نمایش' : 'پنهان کردن'} aria-label="نمایش یا پنهان کردن">
-                        {el.visible === false ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                      <button type="button" className="mini-icon" onClick={() => moveLayer(el.id, 'up')} title="یک لایه بالاتر" aria-label="یک لایه بالاتر"><ChevronUp size={15} /></button>
-                      <button type="button" className="mini-icon" onClick={() => moveLayer(el.id, 'down')} title="یک لایه پایین‌تر" aria-label="یک لایه پایین‌تر"><ChevronDown size={15} /></button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+                      {id === 'pages' && (
+                        <>
+                          <div className="side-label"><Copy size={15} /> صفحه‌های تخته ({faDigits(pages.length)})</div>
+                          <ul className="page-list">
+                            {pages.map((pg, idx) => {
+                              const isActive = pg.id === activePage.id;
+                              return (
+                                <li key={pg.id} className={`page-card ${isActive ? 'active' : ''}`}>
+                                  <button type="button" className="page-thumb-btn" onClick={() => switchPage(pg.id)} title={`رفتن به ${pg.title}`} aria-label={`رفتن به ${pg.title}`}>
+                                    <PagePreview page={pg} />
+                                  </button>
+                                  <div className="page-meta">
+                                    <input
+                                      className="input page-title-input"
+                                      value={pg.title}
+                                      onChange={(e) => renamePage(pg.id, e.target.value)}
+                                      onBlur={() => { if (!pg.title.trim()) renamePage(pg.id, pageTitle(idx + 1)); }}
+                                      placeholder={pageTitle(idx + 1)}
+                                      aria-label={`نام صفحه ${faDigits(idx + 1)}`}
+                                      maxLength={40}
+                                    />
+                                    <span className="page-count">{faDigits(pg.elements.length)} شیء{isActive ? ' • صفحه فعلی' : ''}</span>
+                                    <div className="page-actions">
+                                      <button type="button" className="mini-icon" onClick={() => switchPage(pg.id)} disabled={isActive} title="باز کردن این صفحه" aria-label="باز کردن این صفحه"><Check size={15} /></button>
+                                      <button type="button" className="mini-icon" onClick={() => movePage(pg.id, 'up')} disabled={idx === 0} title="یک صفحه بالاتر" aria-label="یک صفحه بالاتر"><ChevronUp size={15} /></button>
+                                      <button type="button" className="mini-icon" onClick={() => movePage(pg.id, 'down')} disabled={idx === pages.length - 1} title="یک صفحه پایین‌تر" aria-label="یک صفحه پایین‌تر"><ChevronDown size={15} /></button>
+                                      <button type="button" className="mini-icon" onClick={() => duplicatePageById(pg.id)} title="تکثیر صفحه" aria-label="تکثیر صفحه"><Copy size={15} /></button>
+                                      <button type="button" className="mini-icon danger" onClick={() => removePage(pg.id)} disabled={pages.length <= 1} title={pages.length <= 1 ? 'آخرین صفحه حذف نمی‌شود' : 'حذف صفحه'} aria-label="حذف صفحه"><Trash2 size={15} /></button>
+                                    </div>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={addPage}><Plus size={15} /> صفحه تازه</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => duplicatePageById(activePage.id)}><Copy size={15} /> تکثیر این صفحه</button>
+                          </div>
+                          <p className="hint-text">هر صفحه تخته جداگانه است. با دکمه‌های بالا یا <kbd dir="ltr">PageUp</kbd> و <kbd dir="ltr">PageDown</kbd> بین صفحه‌ها جابه‌جا شو.</p>
+                        </>
+                      )}
 
-            {selected && (
-              <div className="side-section selected-props">
-                <div className="side-label">شیء انتخاب‌شده: {ELEMENT_LABELS[selected.type]}</div>
-                <label className="field-label">
-                  <span>رنگ</span>
-                  <input type="color" className="color-input-wide" value={selected.color} onChange={(e) => updateSelected({ color: e.target.value })} />
-                </label>
-                {selected.type !== 'image' && (
-                  <label className="field-label">
-                    <span>{selected.type === 'formula' || selected.type === 'text' ? 'اندازه' : 'ضخامت'}: {selected.type === 'formula' || selected.type === 'text' ? (selected.fontSize ?? 36) : strokeWidthFor(selected)}</span>
-                    <input
-                      type="range"
-                      min={selected.type === 'formula' ? 28 : selected.type === 'text' ? 16 : 1}
-                      max={selected.type === 'formula' ? 96 : selected.type === 'text' ? 80 : 40}
-                      value={selected.type === 'formula' || selected.type === 'text' ? (selected.fontSize ?? 36) : strokeWidthFor(selected)}
-                      onChange={(e) => updateSelected(selected.type === 'formula' || selected.type === 'text' ? { fontSize: Number(e.target.value) } : { strokeWidth: Number(e.target.value) })}
-                    />
-                  </label>
-                )}
-                <div className="btn-row">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={duplicateSelected}><Copy size={15} /> تکثیر</button>
-                  <button type="button" className="btn btn-danger btn-sm" onClick={deleteSelected}><Trash2 size={15} /> حذف</button>
+                      {id === 'props' && (
+                        <>
+                          {selected ? (
+                            <div className="selected-props ws-selected-props">
+                              <div className="side-label">شیء انتخاب‌شده: {ELEMENT_LABELS[selected.type]}</div>
+                              <label className="field-label">
+                                <span>رنگ</span>
+                                <input type="color" className="color-input-wide" value={selected.color} onChange={(e) => updateSelected({ color: e.target.value })} />
+                              </label>
+                              {selected.type !== 'image' && (
+                                <label className="field-label">
+                                  <span>{selected.type === 'formula' || selected.type === 'text' ? 'اندازه' : 'ضخامت'}: {selected.type === 'formula' || selected.type === 'text' ? (selected.fontSize ?? 36) : strokeWidthFor(selected)}</span>
+                                  <input
+                                    type="range"
+                                    min={selected.type === 'formula' ? 28 : selected.type === 'text' ? 16 : 1}
+                                    max={selected.type === 'formula' ? 96 : selected.type === 'text' ? 80 : 40}
+                                    value={selected.type === 'formula' || selected.type === 'text' ? (selected.fontSize ?? 36) : strokeWidthFor(selected)}
+                                    onChange={(e) => updateSelected(selected.type === 'formula' || selected.type === 'text' ? { fontSize: Number(e.target.value) } : { strokeWidth: Number(e.target.value) })}
+                                  />
+                                </label>
+                              )}
+                              <div className="btn-row">
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={duplicateSelected}><Copy size={15} /> تکثیر</button>
+                                <button type="button" className="btn btn-danger btn-sm" onClick={deleteSelected}><Trash2 size={15} /> حذف</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="info-banner compact"><Info size={16} /><span>برای دیدن تنظیمات یک شکل یا فرمول، اول آن را با ابزار «انتخاب و جابه‌جایی» انتخاب کن.</span></p>
+                          )}
+                          <div className="side-section">
+                            <div className="side-label">تنظیمات پیش‌فرض رسم</div>
+                            <div className="swatch-row">
+                              {SWATCHES.map((c) => (
+                                <button key={c} type="button" className={`swatch ${color === c ? 'active' : ''}`} style={{ background: c }} onClick={() => setColor(c)} aria-label={`رنگ ${c}`} title={c} />
+                              ))}
+                            </div>
+                            <label className="field-label">
+                              <span>ضخامت قلم تازه: {strokeWidth}</span>
+                              <input type="range" min={1} max={40} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} />
+                            </label>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'animation' && (
+                        <>
+                          <label className="field-label">
+                            <span>انیمیشن</span>
+                            <select className="input" value={state.animation.templateId} onChange={(e) => update({ animation: { ...state.animation, templateId: e.target.value as AnimationTemplateId } })}>
+                              {ANIMATION_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                            </select>
+                          </label>
+                          <label className="field-label">
+                            <span>سرعت پخش: {state.animation.speed}×</span>
+                            <input type="range" min={0.5} max={2} step={0.25} value={state.animation.speed} onChange={(e) => update({ animation: { ...state.animation, speed: Number(e.target.value) } })} />
+                          </label>
+                          <label className="switch-row compact">
+                            <input type="checkbox" checked={state.animation.repeat} onChange={(e) => update({ animation: { ...state.animation, repeat: e.target.checked } })} />
+                            <span><strong>تکرار خودکار</strong><small>انیمیشن پس از پایان دوباره پخش می‌شود.</small></span>
+                          </label>
+                          {state.animation.custom && (
+                            <p className="hint-text">انیمیشن معادله سفارشی آماده است: <span dir="ltr">{state.animation.custom.original}</span></p>
+                          )}
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => goToTab('animation')}><Play size={15} /> باز کردن انیمیشن‌ها</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => animateEquation(quickEq)} disabled={!quickSolution}><Play size={15} /> انیمیشن معادله فعلی</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'assistant' && (
+                        <>
+                          <p className="hint-text">پرسش ریاضی خود را بنویس تا در بخش دستیار هوشمند پاسخ بگیری. پاسخ‌های آفلاین بدون اینترنت کار می‌کنند.</p>
+                          <label className="field-label">
+                            <span>پرسش سریع</span>
+                            <textarea className="input textarea" value={assistantPrompt} onChange={(e) => setAssistantPrompt(e.target.value)} placeholder="مثلاً: 2x + 3 = 11 را حل کن" rows={3} />
+                          </label>
+                          <div className="btn-row">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => askAssistant()}><Bot size={15} /> پرسیدن</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('assistant')}>باز کردن دستیار</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'library' && (
+                        <>
+                          <p className="hint-text">کتابخانه هوشمند ریاضی هفتم، هشتم و نهم: سرفصل‌ها، الگوهای آماده معلم و بارگذاری PDF کتاب.</p>
+                          <div className="btn-row">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => goToTab('library')}><BookOpen size={15} /> باز کردن کتابخانه</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('worksheet')}>کاربرگ و آزمون</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'projects' && (
+                        <>
+                          <p className="hint-text">تغییرات جاری به‌صورت خودکار روی همین دستگاه نگه‌داری می‌شوند.</p>
+                          <div className="btn-row">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => { void quickSaveProject(); }}><FolderOpen size={15} /> ذخیره سریع پروژه</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('projects')}>مدیریت پروژه‌ها</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'settings' && (
+                        <>
+                          <div className="setting-row">
+                            <span>پس‌زمینه تخته</span>
+                            <div className="segmented segmented-sm">
+                              {BOARD_BACKGROUNDS.map((bg) => (
+                                <button key={bg.id} type="button" className={board.background === bg.id ? 'active' : ''} onClick={() => update({ board: { ...boardRef.current, background: bg.id } })}>
+                                  {bg.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="setting-row">
+                            <span>بزرگ‌نمایی تخته: {Math.round(zoom * 100)}٪</span>
+                            <div className="btn-row">
+                              <button type="button" className="icon-btn icon-btn-bordered icon-btn-sm" onClick={() => zoomBy(-0.15)} aria-label="کوچک‌نمایی"><ZoomOut size={16} /></button>
+                              <button type="button" className="icon-btn icon-btn-bordered icon-btn-sm" onClick={() => zoomBy(0.15)} aria-label="بزرگ‌نمایی"><ZoomIn size={16} /></button>
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLayout({ zoom: 1 })}><RotateCcw size={14} /> ۱۰۰٪</button>
+                            </div>
+                          </div>
+                          <div className="setting-row">
+                            <span>اندازه متن</span>
+                            <div className="segmented segmented-sm">
+                              <button type="button" className={settings.fontSize === 'sm' ? 'active' : ''} onClick={() => update({ settings: { ...settings, fontSize: 'sm' } })}>کوچک</button>
+                              <button type="button" className={settings.fontSize === 'md' ? 'active' : ''} onClick={() => update({ settings: { ...settings, fontSize: 'md' } })}>متوسط</button>
+                              <button type="button" className={settings.fontSize === 'lg' ? 'active' : ''} onClick={() => update({ settings: { ...settings, fontSize: 'lg' } })}>بزرگ</button>
+                            </div>
+                          </div>
+                          <div className="setting-row">
+                            <span>ارقام فرمول‌ها</span>
+                            <div className="segmented segmented-sm">
+                              <button type="button" className={settings.numerals === 'fa' ? 'active' : ''} onClick={() => update({ settings: { ...settings, numerals: 'fa' } })}>فارسی ۱۲۳</button>
+                              <button type="button" className={settings.numerals === 'en' ? 'active' : ''} onClick={() => update({ settings: { ...settings, numerals: 'en' } })}>انگلیسی 123</button>
+                            </div>
+                          </div>
+                          <div className="setting-row">
+                            <span>حالت کاربر</span>
+                            <div className="segmented segmented-sm">
+                              <button type="button" className={settings.role === 'teacher' ? 'active' : ''} onClick={() => update({ settings: { ...settings, role: 'teacher' } })}>معلم</button>
+                              <button type="button" className={settings.role === 'student' ? 'active' : ''} onClick={() => update({ settings: { ...settings, role: 'student' } })}>دانش‌آموز</button>
+                            </div>
+                          </div>
+                          <label className="switch-row compact">
+                            <input type="checkbox" checked={settings.highContrast} onChange={(e) => update({ settings: { ...settings, highContrast: e.target.checked } })} />
+                            <span><strong>کنتراست بالا</strong><small>مناسب پروژکتور و نمایشگر کلاسی.</small></span>
+                          </label>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void toggleFullscreen(); }}>{fullscreen ? <Minimize size={15} /> : <Maximize size={15} />} تمام‌صفحه</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={closeDrawers}>بستن همه پنل‌ها</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </aside>
-        )}
-
-        <div className="board-main">
-          <div className="board-actions no-print">
-            {!panelOpen && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPanelOpen(true)}><PanelRightOpen size={17} /> نمایش ابزارها</button>
-            )}
-            <div className="btn-row">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={undo} disabled={!canUndo} title="واگرد (Ctrl+Z)"><Undo2 size={16} /> واگرد</button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={redo} disabled={!canRedo} title="ازنو (Ctrl+Y)"><Redo2 size={16} /> ازنو</button>
+              ))}
             </div>
-            <div className="spacer" />
-            <div className="btn-row">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={clearBoard} disabled={!board.elements.length}><ClearIcon size={16} /> پاک کردن تخته</button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void exportBoard('png'); }} disabled={busy !== null}><Download size={16} /> PNG</button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void exportBoard('svg'); }} disabled={busy !== null}>SVG</button>
-            </div>
+            <div className="ws-resizer" onPointerDown={startResize('right')} title="کشیدن برای تغییر عرض پنل" role="separator" aria-label="تغییر عرض پنل مدیریت" />
           </div>
+        </aside>
 
-          <div className="board-artboard-wrap">
-            <div
-              ref={artboardRef}
-              className={`board-artboard bg-${board.background}`}
-              style={{ touchAction: 'none' }}
-            >
-              <svg
-                ref={svgRef}
-                viewBox={`0 0 ${BOARD_W} ${BOARD_H}`}
-                className={`board-svg tool-${tool}`}
-                onPointerDown={onSvgPointerDown}
-                onPointerMove={onSvgPointerMove}
-                onPointerUp={finishStroke}
-                onPointerCancel={finishStroke}
-                role="application"
-                aria-label="تخته ترسیم ریاضی"
-              >
-                <defs>
-                  <pattern id="board-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                    <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#dbe3f0" strokeWidth="1" />
-                  </pattern>
-                  <pattern id="board-dots" width="32" height="32" patternUnits="userSpaceOnUse">
-                    <circle cx="3" cy="3" r="1.6" fill="#cbd5e1" />
-                  </pattern>
-                </defs>
-                <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="#ffffff" />
-                {board.background === 'grid' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-grid)" pointerEvents="none" />}
-                {board.background === 'dots' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-dots)" pointerEvents="none" />}
-                {board.elements.filter((el) => el.type !== 'formula').map(renderSvgElement)}
-                {renderDraft()}
-              </svg>
+        {/* ============ CANVAS + FLOATING TOOLBAR ============ */}
+        <div className="ws-canvas">
+          <div className="board-artboard-wrap ws-artboard-wrap">
+            <div className={`board-artboard bg-${board.background}`} style={{ touchAction: 'none' }}>
+              <div ref={layerRef} className="board-zoom-layer" style={{ width: `${zoom * 100}%` }}>
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${BOARD_W} ${BOARD_H}`}
+                  className={`board-svg tool-${tool}`}
+                  onPointerDown={onSvgPointerDown}
+                  onPointerMove={onSvgPointerMove}
+                  onPointerUp={finishStroke}
+                  onPointerCancel={finishStroke}
+                  role="application"
+                  aria-label="تخته ترسیم ریاضی"
+                >
+                  <defs>
+                    <pattern id="board-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#dbe3f0" strokeWidth="1" />
+                    </pattern>
+                    <pattern id="board-dots" width="32" height="32" patternUnits="userSpaceOnUse">
+                      <circle cx="3" cy="3" r="1.6" fill="#cbd5e1" />
+                    </pattern>
+                    <pattern id="board-ruled" width="40" height="40" patternUnits="userSpaceOnUse">
+                      <line x1="0" y1="39" x2="40" y2="39" stroke="#dbe3f0" strokeWidth="1" />
+                    </pattern>
+                  </defs>
+                  <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="#ffffff" />
+                  {board.background === 'grid' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-grid)" pointerEvents="none" />}
+                  {board.background === 'dots' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-dots)" pointerEvents="none" />}
+                  {board.background === 'ruled' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-ruled)" pointerEvents="none" />}
+                  {pageElements.filter((el) => el.type !== 'formula').map(renderSvgElement)}
+                  {renderDraft()}
+                </svg>
 
-              {board.elements.filter((el) => el.type === 'formula' && el.visible !== false).map((el) => {
-                const selectedFormula = el.id === selectedId;
-                return (
-                  <div
-                    key={el.id}
-                    className={`board-formula-card ${selectedFormula ? 'selected' : ''}`}
-                    style={{
-                      left: `${((el.x ?? 0) / BOARD_W) * 100}%`,
-                      top: `${((el.y ?? 0) / BOARD_H) * 100}%`,
-                      fontSize: `${((el.fontSize ?? 54) / BOARD_W) * boardWidth}px`,
-                      color: el.color,
-                      cursor: tool === 'select' ? 'move' : 'crosshair',
-                      touchAction: 'none'
-                    }}
-                    onPointerDown={(e) => startDrag(e, el)}
-                    title={elementSnippet(el)}
-                  >
-                    <MathText expr={el.expr} />
+                {pageElements.filter((el) => el.type === 'formula' && el.visible !== false).map((el) => {
+                  const selectedFormula = el.id === selectedId;
+                  return (
+                    <div
+                      key={el.id}
+                      className={`board-formula-card ${selectedFormula ? 'selected' : ''}`}
+                      style={{
+                        left: `${((el.x ?? 0) / BOARD_W) * 100}%`,
+                        top: `${((el.y ?? 0) / BOARD_H) * 100}%`,
+                        fontSize: `${((el.fontSize ?? 54) / BOARD_W) * layerWidth}px`,
+                        color: el.color,
+                        cursor: tool === 'select' ? 'move' : 'crosshair',
+                        touchAction: 'none'
+                      }}
+                      onPointerDown={(e) => startDrag(e, el)}
+                      title={elementSnippet(el)}
+                    >
+                      <MathText expr={el.expr} />
+                    </div>
+                  );
+                })}
+
+                {pageElements.length === 0 && !draft && (
+                  <div className="board-empty-hint" data-export-ignore="true">
+                    <div className="empty-icon"><Pen size={26} /></div>
+                    <strong>تخته آماده است</strong>
+                    <span>با قلم بنویس، شکل بکش، یا از نوار ابزار یک عبارت ریاضی اضافه کن.</span>
                   </div>
-                );
-              })}
-
-              {board.elements.length === 0 && !draft && (
-                <div className="board-empty-hint" data-export-ignore="true">
-                  <div className="empty-icon"><Pen size={26} /></div>
-                  <strong>تخته آماده است</strong>
-                  <span>با قلم بنویس، شکل بکش، یا یک عبارت ریاضی اضافه کن.</span>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="board-footer no-print">
+          <div className="board-footer no-print ws-footer">
             <span><kbd dir="ltr">Ctrl+Z</kbd> واگرد</span>
             <span><kbd dir="ltr">P</kbd> قلم</span>
-            <span><kbd dir="ltr">H</kbd> هایلایت</span>
-            <span><kbd dir="ltr">T</kbd> متن</span>
             <span><kbd dir="ltr">S</kbd> انتخاب</span>
-            <span><kbd dir="ltr">Delete</kbd> حذف</span>
-            <span className="board-status">{busy === 'png' || busy === 'svg' ? 'در حال ساخت خروجی…' : `${board.elements.length} شیء روی تخته`}</span>
+            <span><kbd dir="ltr">Ctrl + / −</kbd> بزرگ‌نمایی</span>
+            <span><kbd dir="ltr">Alt+1</kbd> پنل ابزار</span>
+            <span><kbd dir="ltr">Alt+2</kbd> پنل مدیریت</span>
+            <span><kbd dir="ltr">PageUp / PageDown</kbd> صفحه قبل و بعد</span>
+            <span className="board-status">
+              {busy === 'png' || busy === 'svg' ? 'در حال ساخت خروجی…' : busy === 'pdf' ? 'در حال خواندن PDF…' : `${activePage.title} • صفحه ${faDigits(pageIndex + 1)} از ${faDigits(pages.length)} • ${faDigits(pageElements.length)} شیء • بزرگ‌نمایی ${faDigits(Math.round(zoom * 100))}٪`}
+            </span>
+          </div>
+
+          {/* Floating compact toolbar */}
+          <div className="ws-toolbar no-print" role="toolbar" aria-label="نوار ابزار سریع تخته">
+            <button type="button" className={`tb-btn ${leftOpen ? 'active-panel' : ''}`} onClick={() => setLayout({ leftOpen: !leftOpen })} title="پنل ابزارهای رسم و ریاضی (Alt+1)" aria-label="نمایش یا بستن پنل ابزارها" aria-pressed={leftOpen}>
+              {leftOpen ? <ChevronRight size={19} /> : <ChevronLeft size={19} />}
+            </button>
+            <span className="tb-sep" />
+            <button type="button" className="tb-btn" onClick={() => switchPageBy(-1)} disabled={pageIndex <= 0} title="صفحه قبل (PageUp)" aria-label="صفحه قبل"><ChevronRight size={19} /></button>
+            <button type="button" className={`tb-btn tb-page ${rightOpen && prefs.rightCat === 'pages' ? 'active-panel' : ''}`} onClick={() => openRight('pages')} title={`صفحه‌های تخته: ${activePage.title} (${faDigits(pageIndex + 1)} از ${faDigits(pages.length)})`} aria-label={`صفحه‌های تخته؛ صفحه ${faDigits(pageIndex + 1)} از ${faDigits(pages.length)}`}>{faDigits(pageIndex + 1)}/{faDigits(pages.length)}</button>
+            <button type="button" className="tb-btn" onClick={() => switchPageBy(1)} disabled={pageIndex >= pages.length - 1} title="صفحه بعد (PageDown)" aria-label="صفحه بعد"><ChevronLeft size={19} /></button>
+            <span className="tb-sep" />
+            <button type="button" className={`tb-btn ${tool === 'select' ? 'active' : ''}`} onClick={() => chooseTool('select')} title="انتخاب و جابه‌جایی (S)" aria-label="ابزار انتخاب و جابه‌جایی" aria-pressed={tool === 'select'}><Move size={19} /></button>
+            <button type="button" className={`tb-btn ${tool === 'pen' ? 'active' : ''}`} onClick={() => chooseTool('pen')} title="قلم (P)" aria-label="قلم" aria-pressed={tool === 'pen'}><Pen size={19} /></button>
+            <button type="button" className={`tb-btn ${tool === 'eraser' ? 'active' : ''}`} onClick={() => chooseTool('eraser')} title="پاک‌کن (E)" aria-label="پاک‌کن" aria-pressed={tool === 'eraser'}><Eraser size={19} /></button>
+            <button type="button" className="tb-btn" onClick={() => { openLeft('expressions'); window.setTimeout(() => formulaInputRef.current?.focus(), 240); }} title="افزودن عبارت ریاضی" aria-label="افزودن عبارت ریاضی"><Sigma size={19} /></button>
+            <button type="button" className="tb-btn" onClick={() => { chooseTool('rect'); openLeft('draw'); }} title="افزودن شکل هندسی" aria-label="افزودن شکل هندسی"><Square size={19} /></button>
+            <button type="button" className={`tb-btn ${tool === 'text' ? 'active' : ''}`} onClick={() => { chooseTool('text'); openLeft('draw'); }} title="افزودن متن (T)" aria-label="افزودن متن" aria-pressed={tool === 'text'}><Type size={19} /></button>
+            <span className="tb-sep" />
+            <button type="button" className="tb-btn" onClick={undo} disabled={!canUndo} title="واگرد (Ctrl+Z)" aria-label="واگرد"><Undo2 size={19} /></button>
+            <button type="button" className="tb-btn" onClick={redo} disabled={!canRedo} title="ازنو (Ctrl+Y)" aria-label="ازنو"><Redo2 size={19} /></button>
+            <span className="tb-sep" />
+            <button type="button" className="tb-btn" onClick={() => zoomBy(-0.15)} title="کوچک‌نمایی (Ctrl+-)" aria-label="کوچک‌نمایی"><ZoomOut size={19} /></button>
+            <button type="button" className="tb-btn" onClick={() => zoomBy(0.15)} title="بزرگ‌نمایی (Ctrl+=)" aria-label="بزرگ‌نمایی"><ZoomIn size={19} /></button>
+            <button type="button" className="tb-btn" onClick={() => { void toggleFullscreen(); }} title="تمام‌صفحه" aria-label="تمام‌صفحه">{fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}</button>
+            <span className="tb-sep" />
+            <button type="button" className={`tb-btn ${rightOpen ? 'active-panel' : ''}`} onClick={() => setLayout({ rightOpen: !rightOpen })} title="پنل مدیریت، لایه‌ها و تنظیمات (Alt+2)" aria-label="نمایش یا بستن پنل مدیریت" aria-pressed={rightOpen}>
+              <Layers size={19} />
+            </button>
           </div>
         </div>
+
+        {/* ============ LEFT SIDEBAR: tools ============ */}
+        <aside className={`${sideClass('left', leftOpen)} no-print`} style={sideStyle('left')} aria-label="پنل ابزارهای تخته" aria-hidden={!leftOpen}>
+          <div className="ws-side-inner">
+            <div className="ws-side-head">
+              <h2><Pen size={18} /> ابزارها و دستیار تدریس</h2>
+              <div className="ws-head-actions">
+                <button type="button" className={`icon-btn icon-btn-sm ${pinned ? 'active-pin' : ''}`} onClick={() => setLayout({ pinned: !pinned })} title={pinned ? 'پنل ثابت است؛ برای حالت شناور کلیک کن' : 'پنل شناور است؛ برای ثابت کردن کلیک کن'} aria-label="تغییر حالت ثابت یا شناور پنل" aria-pressed={pinned}>
+                  {pinned ? <Pin size={16} /> : <PinOff size={16} />}
+                </button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => setLayout({ leftOpen: false })} title="بستن پنل" aria-label="بستن پنل ابزارها"><X size={17} /></button>
+              </div>
+            </div>
+            <div className="ws-side-body">
+              {LEFT_CATS.map(({ id, label, icon: Icon }) => (
+                <div key={id} className={`ws-cat-block ${activeLeft === id ? 'active' : ''}`}>
+                  <button type="button" className="ws-cat" onClick={() => setLayout({ leftCat: activeLeft === id ? null : id })} aria-expanded={activeLeft === id}>
+                    <Icon size={17} /><span>{label}</span>
+                    <ChevronDown size={16} className={`ws-cat-arrow ${activeLeft === id ? 'open' : ''}`} />
+                  </button>
+                  {activeLeft === id && (
+                    <div className="ws-cat-body">
+                      {id === 'draw' && (
+                        <>
+                          <div className="tool-grid">
+                            {(Object.keys(TOOL_LABELS) as Tool[]).map((t) => {
+                              const TIcon = TOOL_ICONS[t];
+                              return (
+                                <button key={t} type="button" className={`tool-btn ${tool === t ? 'active' : ''}`} onClick={() => chooseTool(t)} title={TOOL_LABELS[t]} aria-pressed={tool === t}>
+                                  <TIcon size={18} /><span>{TOOL_LABELS[t]}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="side-section">
+                            <div className="side-label">رنگ</div>
+                            <div className="swatch-row">
+                              {SWATCHES.map((c) => (
+                                <button key={c} type="button" className={`swatch ${color === c ? 'active' : ''}`} style={{ background: c }} onClick={() => setColor(c)} aria-label={`رنگ ${c}`} title={c} />
+                              ))}
+                              <input type="color" className="color-input" value={color} onChange={(e) => setColor(e.target.value)} title="رنگ دلخواه" aria-label="رنگ دلخواه" />
+                            </div>
+                            <label className="field-label">
+                              <span>ضخامت قلم: {strokeWidth}</span>
+                              <input type="range" min={1} max={40} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} />
+                            </label>
+                          </div>
+                          <div className="side-section">
+                            <div className="side-label"><Type size={15} /> نوشتن متن</div>
+                            <div className="inline-field">
+                              <input className="input" value={textValue} onChange={(e) => setTextValue(e.target.value)} placeholder="متن فارسی…" aria-label="متن برای تخته" />
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={addTextAtCenter} title="افزودن متن در وسط تخته">افزودن</button>
+                            </div>
+                            <p className="hint-text">با ابزار «متن» روی هر جای تخته کلیک کن تا متن همان‌جا نوشته شود.</p>
+                          </div>
+                          <div className="side-section">
+                            <div className="side-label">وارد کردن فایل</div>
+                            <div className="btn-row">
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => imageInputRef.current?.click()}><ImageIcon size={16} /> تصویر</button>
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => pdfInputRef.current?.click()} disabled={busy === 'pdf'}>
+                                <FileUp size={16} /> {busy === 'pdf' ? 'در حال خواندن…' : 'PDF (صفحه اول)'}
+                              </button>
+                            </div>
+                            <p className="hint-text">PDF به تصویر تبدیل و روی تخته گذاشته می‌شود؛ این کار بدون اینترنت انجام می‌شود.</p>
+                          </div>
+                          <div className="side-section">
+                            <div className="side-label">صفحه‌کلید میان‌بر</div>
+                            <p className="hint-text"><kbd dir="ltr">P</kbd> قلم • <kbd dir="ltr">H</kbd> هایلایت • <kbd dir="ltr">E</kbd> پاک‌کن • <kbd dir="ltr">T</kbd> متن • <kbd dir="ltr">S</kbd> انتخاب • <kbd dir="ltr">L</kbd> خط • <kbd dir="ltr">R</kbd> مستطیل • <kbd dir="ltr">O</kbd> دایره</p>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'expressions' && (
+                        <>
+                          <div className="side-label"><Sigma size={15} /> عبارت ریاضی روی تخته</div>
+                          <div className="inline-field">
+                            <input
+                              ref={formulaInputRef}
+                              className={`input math-input ${formulaError ? 'invalid' : ''}`} dir="ltr" value={formulaInput}
+                              onChange={(e) => { setFormulaInput(e.target.value); setFormulaError(null); }}
+                              onKeyDown={(e) => { if (e.key === 'Enter') addFormula(); }}
+                              placeholder="(x + 1)^2" aria-label="عبارت ریاضی برای افزودن به تخته"
+                            />
+                            <button type="button" className="btn btn-primary btn-sm" onClick={addFormula}><Plus size={15} /> افزودن</button>
+                          </div>
+                          <div className="preset-chips">
+                            {FORMULA_EXAMPLES.map((ex) => (
+                              <button key={ex} type="button" className="example-chip" dir="ltr" onClick={() => { setFormulaInput(ex); setFormulaError(null); }}>{ex}</button>
+                            ))}
+                          </div>
+                          {formulaError && <p className="error-text">{formulaError}</p>}
+                          {!formulaError && (
+                            <div className="formula-mini-preview">
+                              <MathText expr={formulaInput || '(x+1)^2'} block />
+                            </div>
+                          )}
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => setHwOpen(true)}><PenLine size={15} /> دست‌نویسی ریاضی</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('expressions')}>ویرایشگر عبارت‌ها</button>
+                          </div>
+                          <p className="hint-text">کسر را با <code dir="ltr">a/b</code>، توان را با <code dir="ltr">^</code> و رادیکال را با <code dir="ltr">sqrt()</code> بنویس.</p>
+                        </>
+                      )}
+
+                      {id === 'algebra' && (
+                        <>
+                          <div className="side-label"><Scale size={15} /> حل سریع معادله</div>
+                          <div className="inline-field">
+                            <input
+                              className={`input math-input ${quickEqError ? 'invalid' : ''}`} dir="ltr" value={quickEq}
+                              onChange={(e) => { setQuickEq(e.target.value); setQuickEqError(null); }}
+                              onKeyDown={(e) => { if (e.key === 'Enter') runQuickSolve(); }}
+                              placeholder="2x + 3 = 11" aria-label="معادله برای حل سریع"
+                            />
+                            <button type="button" className="btn btn-primary btn-sm" onClick={runQuickSolve}>حل</button>
+                          </div>
+                          {quickEqError && <p className="error-text">{quickEqError}</p>}
+                          {quickSolution && (
+                            <div className="ws-quick-solution">
+                              <div className="answer-label">جواب</div>
+                              <MathText tex={quickSolution.answerTex} block />
+                              <ol className="ws-quick-steps">
+                                {quickSolution.steps.slice(1).map((s, i) => (
+                                  <li key={i}><span>{s.title}:</span> <span dir="ltr">{s.equation.replace(/\*/g, '') || '—'}</span></li>
+                                ))}
+                              </ol>
+                              <div className="btn-row">
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => addFormulaExpr(quickSolution.answer, true)}><Plus size={14} /> افزودن جواب به تخته</button>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => animateEquation(quickEq)}><Play size={14} /> انیمیشن</button>
+                              </div>
+                            </div>
+                          )}
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => goToTab('lab')}><Scale size={15} /> آزمایشگاه جبر بصری</button>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('algebra')}>حل‌کننده کامل</button>
+                          </div>
+                          <p className="hint-text">در آزمایشگاه جبر بصری، معادله را مرحله‌به‌مرحله روی ترازو با کاشی‌های جبری ببین.</p>
+                        </>
+                      )}
+
+                      {id === 'geometry' && (
+                        <>
+                          <div className="side-label"><Shapes size={15} /> شکل هندسی پویا</div>
+                          <div className="lab-chip-grid">
+                            {GEOMETRY_SHAPES.map((s) => (
+                              <button key={s.id} type="button" className={`shape-tab ${state.geometry.shape === s.id ? 'active' : ''}`} onClick={() => { update({ geometry: { ...state.geometry, shape: s.id } }); goToTab('geometry'); }}>
+                                {s.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="side-section">
+                            <label className="switch-row compact">
+                              <input type="checkbox" checked={state.geometry.showGrid} onChange={(e) => update({ geometry: { ...state.geometry, showGrid: e.target.checked } })} />
+                              <span><strong>شبکه مختصات</strong><small>خط‌های محور و شبکه در آزمایشگاه هندسه.</small></span>
+                            </label>
+                            <label className="switch-row compact">
+                              <input type="checkbox" checked={state.geometry.snap} onChange={(e) => update({ geometry: { ...state.geometry, snap: e.target.checked } })} />
+                              <span><strong>چسبیدن به شبکه ۰٫۵</strong><small>رأس‌ها روی نقطه‌های نیم‌واحدی می‌نشینند.</small></span>
+                            </label>
+                          </div>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => goToTab('geometry')}><Shapes size={15} /> باز کردن آزمایشگاه هندسه</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'graphs' && (
+                        <>
+                          <div className="side-label"><LineChart size={15} /> افزودن سریع تابع</div>
+                          <div className="inline-field">
+                            <input
+                              className="input math-input" dir="ltr" value={quickFn}
+                              onChange={(e) => setQuickFn(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') addQuickFunction(); }}
+                              placeholder="x^2" aria-label="تابع برای افزودن به نمودار"
+                            />
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => addQuickFunction()}><Plus size={15} /> افزودن</button>
+                          </div>
+                          <div className="preset-chips">
+                            {GRAPH_EXAMPLES.map((ex) => (
+                              <button key={ex} type="button" className="example-chip" dir="ltr" onClick={() => addQuickFunction(ex)}>{ex}</button>
+                            ))}
+                          </div>
+                          <p className="hint-text">تابع‌های فعلی: <span dir="ltr">{state.graph.functions.map((f) => f.expr).join(' , ')}</span></p>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => goToTab('graph')}><LineChart size={15} /> باز کردن نمودارها</button>
+                          </div>
+                        </>
+                      )}
+
+                      {id === 'three' && (
+                        <>
+                          <div className="side-label"><Box size={15} /> شکل سه‌بعدی</div>
+                          <div className="lab-chip-grid">
+                            {SOLIDS.map((s) => (
+                              <button key={s.id} type="button" className={`shape-tab ${state.three.solid === s.id ? 'active' : ''}`} onClick={() => { update({ three: { ...state.three, solid: s.id } }); goToTab('three'); }}>
+                                {s.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => goToTab('three')}><Box size={15} /> باز کردن فضای سه‌بعدی</button>
+                          </div>
+                          <p className="hint-text">چرخش، گسترده، تا شدن و محاسبه زنده حجم و مساحت سطح در بخش سه‌بعدی در دسترس است.</p>
+                        </>
+                      )}
+
+                      {id === 'transforms' && (
+                        <>
+                          <div className="side-label"><RotateCcw size={15} /> تبدیل هندسی</div>
+                          <div className="ws-link-list">
+                            {TRANSFORM_QUICK.map((t) => (
+                              <button key={t.id} type="button" className={`lab-chip-grid-btn ${state.geometry.transform === t.id ? 'active' : ''}`} onClick={() => { update({ geometry: { ...state.geometry, shape: 'triangle', transform: t.id } }); goToTab('geometry'); }}>
+                                {t.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="btn-row ws-mt">
+                            <button type="button" className="btn btn-soft btn-sm" onClick={() => goToTab('geometry')}><RotateCcw size={15} /> آزمایشگاه تبدیل‌ها</button>
+                          </div>
+                          <p className="hint-text">در آزمایشگاه هندسه، لغزنده‌های زاویه، مرکز دوران، بردار انتقال، محور تقارن و نسبت تشابه را تنظیم کن.</p>
+                        </>
+                      )}
+
+                      {id === 'mathlab' && (
+                        <>
+                          <div className="side-label"><FlaskConical size={15} /> رفتن به بخش‌ها</div>
+                          <div className="ws-link-list">
+                            <button type="button" className="lab-chip-grid-btn" onClick={() => goToTab('lab')}>آزمایشگاه جبر بصری و هندسه از جبر</button>
+                            <button type="button" className="lab-chip-grid-btn" onClick={() => goToTab('library')}>کتابخانه هوشمند ریاضی هفتم تا نهم</button>
+                            <button type="button" className="lab-chip-grid-btn" onClick={() => goToTab('animation')}>انیمیشن‌های ریاضی و پیش‌تنظیم‌ها</button>
+                            <button type="button" className="lab-chip-grid-btn" onClick={() => goToTab('worksheet')}>کاربرگ و آزمون</button>
+                            <button type="button" className="lab-chip-grid-btn" onClick={() => setHwOpen(true)}>دست‌نویسی ریاضی (آفلاین)</button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="ws-resizer" onPointerDown={startResize('left')} title="کشیدن برای تغییر عرض پنل" role="separator" aria-label="تغییر عرض پنل ابزارها" />
+          </div>
+        </aside>
       </div>
+
+      {hwOpen && (
+        <HandwritingPad
+          onClose={() => setHwOpen(false)}
+          onInsert={(expr, label) => addFormulaExpr(expr, true)}
+        />
+      )}
     </div>
   );
 }
+
+export default BoardTab;

@@ -6,6 +6,8 @@ import { useApp } from '../../context';
 import type { AppState, Grade, Project } from '../../types';
 import { PROJECT_TEMPLATES, hydrateState, uid } from '../../lib/defaults';
 import { GRADE_LABELS } from '../../lib/worksheetGen';
+import { totalElements } from '../../lib/boardPages';
+import { TemplateLibrary } from './TemplateLibrary';
 
 interface ProjectsTabProps {
   projects: Project[];
@@ -28,7 +30,8 @@ function formatDate(time: number): string {
 function projectSummary(project: Project): string[] {
   const data = project.data;
   const items: string[] = [];
-  if (data.board.elements.length) items.push(`${data.board.elements.length.toLocaleString('fa-IR')} شیء روی تخته`);
+  const boardCount = totalElements(data.board);
+  if (boardCount) items.push(`${boardCount.toLocaleString('fa-IR')} شیء روی تخته`);
   if (data.worksheet.questions.length) items.push(`${data.worksheet.questions.length.toLocaleString('fa-IR')} سؤال کاربرگ`);
   if (data.assistant.messages.length) items.push(`${data.assistant.messages.length.toLocaleString('fa-IR')} پیام دستیار`);
   if (data.animation.custom) items.push('انیمیشن معادله سفارشی');
@@ -258,6 +261,8 @@ export function ProjectsTab({
           ))}
         </div>
       </section>
+
+      <TemplateLibrary onCreateProject={onCreateProject} />
 
       <section className="card info-banner projects-info">
         <Info size={18} />

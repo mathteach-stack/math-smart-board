@@ -1,8 +1,10 @@
 import type { GraphView } from './lib/graphing';
-import type { Point } from './lib/geometry';
+import type { Point, TransformParams } from './lib/geometry';
+
+export type { TransformParams };
 
 export type TabId =
-  | 'board' | 'expressions' | 'algebra' | 'geometry' | 'graph'
+  | 'board' | 'lab' | 'library' | 'expressions' | 'algebra' | 'geometry' | 'graph'
   | 'three' | 'animation' | 'assistant' | 'worksheet' | 'projects';
 
 export type Numerals = 'fa' | 'en';
@@ -39,9 +41,19 @@ export interface BoardElement {
   fontSize?: number;
 }
 
-export interface BoardState {
+export type BoardBackground = 'grid' | 'dots' | 'plain' | 'ruled';
+
+export interface BoardPage {
+  id: string;
+  title: string;
   elements: BoardElement[];
-  background: 'grid' | 'dots' | 'plain';
+}
+
+export interface BoardState {
+  /** All board pages. The active page and its elements are chosen with `activePageId`. */
+  pages: BoardPage[];
+  activePageId: string;
+  background: BoardBackground;
 }
 
 export interface ExpressionResult {
@@ -82,7 +94,9 @@ export interface AlgebraState {
 }
 
 export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular';
-export type TransformKind = 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate';
+export type TransformKind =
+  | 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate'
+  | 'rotateAny' | 'central' | 'reflectAxis' | 'translateVec' | 'scale';
 
 export interface GeometryState {
   shape: GeometryShape;
@@ -91,6 +105,7 @@ export interface GeometryState {
   showGrid: boolean;
   snap: boolean;
   transform: TransformKind;
+  transformParams: TransformParams;
   showMidpoints: boolean;
   showBisector: boolean;
 }
@@ -132,6 +147,8 @@ export interface AnimationState {
   repeat: boolean;
   visible: { stages: boolean; labels: boolean; axes: boolean };
   custom: import('./lib/algebra').Solution | null;
+  /** Incremented by presets to request an immediate autoplay. */
+  autoplayToken?: number;
 }
 
 export type QuestionType = 'mcq' | 'truefalse' | 'blank' | 'descriptive';
@@ -192,6 +209,8 @@ export interface AssistantState {
   messages: ChatMessage[];
   online: boolean;
   lastPractice: PracticeQuestion[];
+  /** A question sent from another tab (board drawer) and handled on the next assistant render. */
+  pendingPrompt?: string;
 }
 
 export interface AppState {

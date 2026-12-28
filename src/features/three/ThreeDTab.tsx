@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  Box, RotateCcw, Eye, EyeOff, UnfoldVertical, ScanLine, Play, Pause, Info, AlertCircle, Move3d, Palette
+  Box, RotateCcw, Eye, EyeOff, UnfoldVertical, ScanLine, Play, Pause, Info, AlertCircle, Move3d, Palette, Layers
 } from 'lucide-react';
+import { buildFoldingGroup, supportsFolding } from './FoldingSolid';
 import { useApp } from '../../context';
 import type { SolidKind, ThreeState } from '../../types';
 import { formatMeasure } from '../../lib/digits';
@@ -217,6 +218,12 @@ export function ThreeDTab() {
   const controlsRef = useRef<OrbitControls | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [foldMode, setFoldMode] = useState(false);
+  const [foldProgress, setFoldProgress] = useState(1);
+  const [foldPlaying, setFoldPlaying] = useState(false);
+  const foldProgressRef = useRef(foldProgress);
+  foldProgressRef.current = foldProgress;
+  const canFold = supportsFolding(three.solid);
 
   const setThree = (patch: Partial<ThreeState>) => update({ three: { ...threeRef.current, ...patch } });
 
@@ -310,15 +317,53 @@ export function ThreeDTab() {
     };
   }, []);
 
-  // Rebuild the mesh and section plane when the shape or its dimensions change.
+  // Rebuild the mesh and section plane when the shape, its dimensions or the folding state change.
   useEffect(() => {
     const scene = sceneRef.current;
     const group = groupRef.current;
     if (!scene || !group) return;
     disposeGroup(group);
-    group.add(buildSolid(three));
+    const folding = foldMode && supportsFolding(three.solid) ? buildFoldingGroup(three, foldProgress) : null;
+    group.add(folding ?? buildSolid(three));
     return () => { disposeGroup(group); };
-  }, [three.solid, three.size, three.height, three.depth, three.color, three.wireframe, three.crossSection]);
+  }, [three.solid, three.size, three.height, three.depth, three.color, three.wireframe, three.crossSection, foldMode, foldProgress]);
+
+  // Folding animation: move the progress smoothly from the net (0) to the solid (1).
+  useEffect(() => {
+    if (!foldPlaying) return;
+    const timer = window.setInterval(() => {
+      const next = Math.min(1, foldProgressRef.current + 0.015);
+      foldProgressRef.current = next;
+      setFoldProgress(next);
+      if (next >= 1) setFoldPlaying(false);
+    }, 30);
+    return () => window.clearInterval(timer);
+  }, [foldPlaying]);
+
+  // Leaving fold mode stops the playback and hides the 2D net overlay.
+  const chooseSolid = (solid: SolidKind) => {
+    if (!supportsFolding(solid)) { setFoldMode(false); setFoldPlaying(false); }
+    setThree({ solid });
+  };
+  const toggleFoldMode = () => {
+    if (!canFold) return;
+    setFoldMode((mode) => {
+      const next = !mode;
+      if (next) {
+        setFoldProgress(0);
+        foldProgressRef.current = 0;
+        setFoldPlaying(true);
+        setThree({ showNet: false });
+      } else {
+        setFoldPlaying(false);
+      }
+      return next;
+    });
+  };
+  const playFold = () => {
+    if (foldProgressRef.current >= 0.999) { foldProgressRef.current = 0; setFoldProgress(0); }
+    setFoldPlaying((playing) => !playing);
+  };
 
   useEffect(() => {
     if (controlsRef.current) controlsRef.current.autoRotate = three.autoRotate;
@@ -375,8 +420,15 @@ export function ThreeDTab() {
               <span className="hint-text"> {activeSolid.hint}</span>
             </div>
             <div className="btn-row">
-              <button type="button" className={`btn btn-sm ${three.showNet ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setThree({ showNet: !three.showNet })}>
+              <button type="button" className={`btn btn-sm ${three.showNet ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setFoldMode(false); setFoldPlaying(false); setThree({ showNet: !three.showNet }); }}>
                 <UnfoldVertical size={16} /> {three.showNet ? 'بازگشت به نمای سه‌بعدی' : 'نمای گسترده (Net)'}
+              </button>
+              <button
+                type="button" className={`btn btn-sm ${foldMode ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={toggleFoldMode} disabled={!canFold}
+                title={canFold ? 'نمایش گسترده به‌صورت سه‌بعدی و تا کردن آن به شکل' : 'برای استوانه، مخروط و کره گسترده صفحه‌ای تاشو تعریف نمی‌شود؛ نمای گسترده دوبعدی را ببین'}
+              >
+                <Layers size={16} /> {foldMode ? 'خروج از نمای تا کردن' : 'تا کردن گسترده'}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={resetCamera} title="بازگشت دوربین به نمای اولیه"><RotateCcw size={16} /> نمای دوربین</button>
             </div>
@@ -384,9 +436,28 @@ export function ThreeDTab() {
 
           <div className={`three-canvas-wrap ${three.showNet ? 'net-active' : ''} ${dragging ? 'dragging' : ''}`}>
             <div ref={mountRef} className="three-mount" />
-            {three.showNet && (
+            {three.showNet && !foldMode && (
               <div className="net-overlay">
                 <NetDiagram solid={three.solid} size={three.size} height={three.height} depth={three.depth} color={three.color} />
+              </div>
+            )}
+            {foldMode && canFold && (
+              <div className="fold-hud" data-export-ignore="true">
+                <span className="badge badge-primary">{foldProgress < 0.02 ? 'گسترده تخت' : foldProgress > 0.98 ? 'شکل سه‌بعدی کامل' : 'در حال تا شدن…'}</span>
+                <div className="fold-controls">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={playFold}>
+                    {foldPlaying ? <Pause size={15} /> : <Play size={15} />} {foldProgress > 0.98 && !foldPlaying ? 'پخش دوباره' : foldPlaying ? 'توقف' : 'پخش تا شدن'}
+                  </button>
+                  <label className="fold-slider">
+                    <span>میزان تا شدن: {Math.round(foldProgress * 100)}٪</span>
+                    <input
+                      type="range" min={0} max={1} step={0.01} value={foldProgress}
+                      onChange={(e) => { setFoldPlaying(false); const v = Number(e.target.value); foldProgressRef.current = v; setFoldProgress(v); }}
+                      aria-label="میزان تا شدن گسترده"
+                    />
+                  </label>
+                </div>
+                <small>۰٪ گسترده تخت کنار هم • ۱۰۰٪ شکل کامل. شکل را با ماوس یا لمس بچرخان و بزرگ‌نمایی کن.</small>
               </div>
             )}
             {webglError && (
@@ -400,6 +471,9 @@ export function ThreeDTab() {
           </div>
 
           <div className="three-quick-actions">
+            <button type="button" className={`quick-toggle ${foldMode ? 'active' : ''}`} onClick={toggleFoldMode} disabled={!canFold} title={canFold ? 'گسترده و تا کردن مرحله‌به‌مرحله' : 'فقط برای مکعب، مکعب مستطیل، منشور مثلثی و هرم'}> 
+              <Layers size={16} /> تا کردن گسترده
+            </button>
             <button type="button" className={`quick-toggle ${three.autoRotate ? 'active' : ''}`} onClick={() => setThree({ autoRotate: !three.autoRotate })}>
               {three.autoRotate ? <Pause size={16} /> : <Play size={16} />} چرخش خودکار
             </button>
@@ -425,7 +499,7 @@ export function ThreeDTab() {
             <div className="card-title-row"><h2><Box size={18} /> شکل سه‌بعدی</h2></div>
             <div className="solid-grid">
               {SOLIDS.map((solid) => (
-                <button key={solid.id} type="button" className={`solid-btn ${three.solid === solid.id ? 'active' : ''}`} onClick={() => setThree({ solid: solid.id })} title={solid.hint}>
+                <button key={solid.id} type="button" className={`solid-btn ${three.solid === solid.id ? 'active' : ''}`} onClick={() => chooseSolid(solid.id)} title={solid.hint}>
                   <span className="solid-emoji">{solid.emoji}</span>
                   <span>{solid.label}</span>
                 </button>

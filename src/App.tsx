@@ -3,6 +3,7 @@ import { CheckCircle2, Info, AlertCircle, X } from 'lucide-react';
 import { AppContext } from './context';
 import type { AppContextValue, AppState, BoardElement, Grade, Project, TabId } from './types';
 import { createDefaultState, hydrateState, makeProject, uid } from './lib/defaults';
+import { activeElements, hasAnyElements, patchActiveElements } from './lib/boardPages';
 import {
   deleteProject as deleteStoredProject, listProjects, loadCurrentState, saveCurrentState, saveProject
 } from './lib/storage';
@@ -20,6 +21,9 @@ import { AnimationTab } from './features/animation/AnimationTab';
 import { AssistantTab } from './features/assistant/AssistantTab';
 import { WorksheetTab } from './features/worksheet/WorksheetTab';
 import { ProjectsTab } from './features/projects/ProjectsTab';
+import { LabTab } from './features/lab/LabTab';
+import { LibraryTab } from './features/library/LibraryTab';
+import { TeachingMode } from './components/TeachingMode';
 
 type ToastType = 'success' | 'info' | 'error';
 interface Toast { id: string; message: string; type: ToastType }
@@ -34,6 +38,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [teachingOpen, setTeachingOpen] = useState(false);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -152,7 +157,7 @@ export default function App() {
 
   const newProject = useCallback(() => {
     const current = stateRef.current;
-    const hasWork = current.board.elements.length > 0 || current.worksheet.questions.length > 0 || current.assistant.messages.length > 0 || current.algebra.solution !== null;
+    const hasWork = hasAnyElements(current.board) || current.worksheet.questions.length > 0 || current.assistant.messages.length > 0 || current.algebra.solution !== null;
     if (hasWork && !window.confirm('پروژه جدید با تخته خالی ساخته شود؟ پروژه‌های ذخیره‌شده در «پروژه‌های من» پاک نمی‌شوند، اما تغییرات ذخیره‌نشده فعلی از بین می‌روند.')) return;
     const fresh = createDefaultState();
     fresh.settings = { ...current.settings };
@@ -176,12 +181,13 @@ export default function App() {
       return;
     }
     const current = stateRef.current;
-    const offset = (current.board.elements.length % 6) * 26;
+    const currentElements = activeElements(current.board);
+    const offset = (currentElements.length % 6) * 26;
     const element: BoardElement = {
       id: uid('el'), type: 'formula', color: '#312e81', strokeWidth: 2, visible: true,
       x: 110 + offset, y: 100 + offset, expr: trimmed, fontSize: 54
     };
-    update({ board: { ...current.board, elements: [...current.board.elements, element] } });
+    update({ board: patchActiveElements(current.board, [...currentElements, element]) });
     setActiveTab('board');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     notify(label ? `${label} روی تخته قرار گرفت.` : 'فرمول روی تخته قرار گرفت.', 'success');
@@ -215,6 +221,8 @@ export default function App() {
   const renderTab = () => {
     switch (activeTab) {
       case 'board': return <BoardTab />;
+      case 'lab': return <LabTab />;
+      case 'library': return <LibraryTab />;
       case 'expressions': return <ExpressionsTab />;
       case 'algebra': return <AlgebraTab />;
       case 'geometry': return <GeometryTab />;
@@ -261,17 +269,26 @@ export default function App() {
         data-palette={state.settings.colorBlind ? 'cb' : 'default'}
         data-role={state.settings.role}
       >
-        <TopBar activeTab={activeTab} onTab={goToTab} onOpenSettings={() => setSettingsOpen(true)} onOpenHelp={() => setHelpOpen(true)} />
-        <main id="main-content" className="app-main" tabIndex={-1}>
+        <TopBar
+          activeTab={activeTab}
+          onTab={goToTab}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
+          onOpenTeaching={() => setTeachingOpen(true)}
+        />
+        <main id="main-content" className={`app-main ${activeTab === 'board' ? 'app-main-board' : ''}`} tabIndex={-1}>
           {renderTab()}
         </main>
-        <footer className="app-footer no-print">
-          <span>تخته هوشمند ریاضی • تألیف مهدی احمدی، دبیر ریاضی شهرستان گیلان‌غرب</span>
-          <span>ابزارهای اصلی بدون اینترنت • ذخیره خودکار روی همین دستگاه</span>
-        </footer>
+        {activeTab !== 'board' && (
+          <footer className="app-footer no-print">
+            <span>تخته هوشمند ریاضی • تألیف مهدی احمدی، دبیر ریاضی شهرستان گیلان‌غرب</span>
+            <span>ابزارهای اصلی بدون اینترنت • ذخیره خودکار روی همین دستگاه</span>
+          </footer>
+        )}
 
         {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
         {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+        {teachingOpen && <TeachingMode onClose={() => setTeachingOpen(false)} />}
 
         <div className="toast-stack no-print" aria-live="polite" aria-atomic="false">
           {toasts.map((toast) => (

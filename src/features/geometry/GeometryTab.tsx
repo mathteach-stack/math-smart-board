@@ -4,11 +4,11 @@ import {
   RotateCcw, Shapes, Activity, Info, Eye
 } from 'lucide-react';
 import { useApp } from '../../context';
-import type { GeometryShape, GeometryState, TransformKind } from '../../types';
+import type { GeometryShape, GeometryState, TransformKind, TransformParams } from '../../types';
 import type { Point } from '../../lib/geometry';
 import {
-  angleDeg, distance, distancePointToLine, lineIntersection, midpoint, perpendicularFoot, polygonSignedArea,
-  reflectOrigin, reflectXAxis, reflectYAxis, rotatePoint, snapPoint, translatePoint, triangleArea, triangleFromPoints, trianglePerimeter
+  angleDeg, distance, distancePointToLine, isRigidTransform, lineIntersection, midpoint, perpendicularFoot, polygonSignedArea,
+  snapPoint, transformPartial, triangleArea, triangleFromPoints, trianglePerimeter
 } from '../../lib/geometry';
 import { MathText } from '../../components/MathText';
 
@@ -31,7 +31,12 @@ const TRANSFORMS: { id: TransformKind; label: string }[] = [
   { id: 'origin', label: 'تقارن نسبت به مبدأ' },
   { id: 'rotate90', label: 'دوران ۹۰ درجه حول مبدأ' },
   { id: 'rotate180', label: 'دوران ۱۸۰ درجه حول مبدأ' },
-  { id: 'translate', label: 'انتقال با بردار (۲، ۱)' }
+  { id: 'translate', label: 'انتقال با بردار (۲، ۱)' },
+  { id: 'rotateAny', label: 'دوران با زاویه دلخواه حول مرکز دلخواه' },
+  { id: 'central', label: 'تقارن مرکزی حول نقطه دلخواه' },
+  { id: 'reflectAxis', label: 'تقارن نسبت به خط قائم x = k' },
+  { id: 'translateVec', label: 'انتقال با بردار دلخواه (dx، dy)' },
+  { id: 'scale', label: 'بزرگ‌نمایی / کوچک‌نمایی (نسبت تشابه)' }
 ];
 
 function toPx(p: Point) {
@@ -62,26 +67,47 @@ function verticalExpr(x: number): string {
   return `x = ${numStr(x)}`;
 }
 
-function transformPoint(p: Point, kind: TransformKind, t: number): Point {
+function transformPoint(p: Point, kind: TransformKind, t: number, params: TransformParams): Point {
+  return transformPartial(p, kind, t, params);
+}
+
+interface ParamSlider {
+  key: keyof TransformParams;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Sliders that control the currently selected transformation. */
+function slidersFor(kind: TransformKind): ParamSlider[] {
   switch (kind) {
-    case 'reflectX': {
-      const target = reflectXAxis(p);
-      return { x: p.x, y: p.y + (target.y - p.y) * t };
-    }
-    case 'reflectY': {
-      const target = reflectYAxis(p);
-      return { x: p.x + (target.x - p.x) * t, y: p.y };
-    }
-    case 'origin':
-      return rotatePoint(p, 180 * t);
-    case 'rotate90':
-      return rotatePoint(p, 90 * t);
-    case 'rotate180':
-      return rotatePoint(p, 180 * t);
-    case 'translate':
-      return translatePoint(p, 2 * t, 1 * t);
+    case 'rotateAny':
+      return [
+        { key: 'angle', label: 'زاویه دوران (درجه)', min: -180, max: 180, step: 5 },
+        { key: 'cx', label: 'طول مرکز دوران x', min: 0, max: 10, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز دوران y', min: 0, max: 8, step: 0.5 }
+      ];
+    case 'central':
+      return [
+        { key: 'cx', label: 'طول مرکز تقارن x', min: 0, max: 10, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز تقارن y', min: 0, max: 8, step: 0.5 }
+      ];
+    case 'reflectAxis':
+      return [{ key: 'axis', label: 'محل محور تقارن (خط x = k)', min: -1, max: 11, step: 0.5 }];
+    case 'translateVec':
+      return [
+        { key: 'dx', label: 'مولفه افقی بردار انتقال dx', min: -6, max: 6, step: 0.5 },
+        { key: 'dy', label: 'مولفه عمودی بردار انتقال dy', min: -6, max: 6, step: 0.5 }
+      ];
+    case 'scale':
+      return [
+        { key: 'scale', label: 'نسبت بزرگ‌نمایی k', min: 0.25, max: 3, step: 0.05 },
+        { key: 'cx', label: 'طول مرکز بزرگ‌نمایی x', min: 0, max: 10, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز بزرگ‌نمایی y', min: 0, max: 8, step: 0.5 }
+      ];
     default:
-      return p;
+      return [];
   }
 }
 
@@ -311,14 +337,25 @@ export function GeometryTab() {
 
   const circleRadius = distance(O, P);
   const circleOpacity = geo.shape === 'circle' ? 1 : 0;
+  const tp = geo.transformParams;
   const ghostPoints = useMemo(() => {
     if (geo.transform === 'none') return null;
-    return [transformPoint(A, geo.transform, transformT), transformPoint(B, geo.transform, transformT), transformPoint(C, geo.transform, transformT)] as const;
-  }, [A, B, C, geo.transform, transformT]);
+    return [transformPoint(A, geo.transform, transformT, tp), transformPoint(B, geo.transform, transformT, tp), transformPoint(C, geo.transform, transformT, tp)] as const;
+  }, [A, B, C, geo.transform, transformT, tp]);
   const ghostFinal = useMemo(() => {
     if (geo.transform === 'none') return null;
-    return [transformPoint(A, geo.transform, 1), transformPoint(B, geo.transform, 1), transformPoint(C, geo.transform, 1)] as const;
-  }, [A, B, C, geo.transform]);
+    return [transformPoint(A, geo.transform, 1, tp), transformPoint(B, geo.transform, 1, tp), transformPoint(C, geo.transform, 1, tp)] as const;
+  }, [A, B, C, geo.transform, tp]);
+  const imageMetrics = useMemo(() => {
+    if (!ghostFinal) return null;
+    const [A2, B2, C2] = ghostFinal;
+    return {
+      sides: { AB: distance(A2, B2), BC: distance(B2, C2), CA: distance(C2, A2) },
+      angles: { A: angleDeg(B2, A2, C2), B: angleDeg(A2, B2, C2), C: angleDeg(A2, C2, B2) }
+    };
+  }, [ghostFinal]);
+  const showCenterMarker = ['rotateAny', 'central', 'scale'].includes(geo.transform);
+  const showAxisLine = geo.transform === 'reflectAxis';
 
   const PointHandle = ({ kind, p, label, className }: { kind: DragKind; p: Point; label: string; className: string }) => {
     const pos = toPx(p);
@@ -432,8 +469,36 @@ export function GeometryTab() {
         </g>
       )}
 
+      {showAxisLine && (() => {
+        const top = toPx({ x: tp.axis, y: VIEW.yMax });
+        const bottom = toPx({ x: tp.axis, y: VIEW.yMin });
+        return (
+          <g className="geo-mirror-group">
+            <line x1={top.x} y1={top.y} x2={bottom.x} y2={bottom.y} className="geo-mirror-line" />
+            <text x={top.x + 8} y={top.y + 20} className="geo-mirror-label" style={{ direction: 'ltr' }}>x = {F(tp.axis, 2)}</text>
+          </g>
+        );
+      })()}
+
+      {showCenterMarker && (() => {
+        const c = toPx({ x: tp.cx, y: tp.cy });
+        return (
+          <g className="geo-center-marker">
+            <circle cx={c.x} cy={c.y} r={6} />
+            <line x1={c.x - 12} y1={c.y} x2={c.x + 12} y2={c.y} />
+            <line x1={c.x} y1={c.y - 12} x2={c.x} y2={c.y + 12} />
+            <text x={c.x + 10} y={c.y + 20} className="geo-center-label">مرکز</text>
+          </g>
+        );
+      })()}
+
       {ghostPoints && geo.transform !== 'none' && (
         <g className="geo-ghost" opacity={transformT > 0.005 ? 1 : 0.25}>
+          {ghostPoints.map((p, i) => {
+            const from = toPx([A, B, C][i]);
+            const to = toPx(p);
+            return <line key={`path-${i}`} x1={from.x} y1={from.y} x2={to.x} y2={to.y} className="geo-move-path" />;
+          })}
           <polygon
             points={ghostPoints.map((p) => { const q = toPx(p); return `${q.x},${q.y}`; }).join(' ')}
             className="geo-ghost-shape"
@@ -656,9 +721,48 @@ export function GeometryTab() {
                       <span>پیشرفت تبدیل: {F(transformT * 100, 0)}٪</span>
                       <input type="range" min={0} max={1} step={0.01} value={transformT} onChange={(e) => { setTransformPlaying(false); setTransformT(Number(e.target.value)); }} />
                     </label>
+
+                    {slidersFor(geo.transform).map((sl) => (
+                      <label key={sl.key} className="slider-row geo-transform-slider">
+                        <span className="slider-label">{sl.label}</span>
+                        <input
+                          type="range" min={sl.min} max={sl.max} step={sl.step} value={tp[sl.key]}
+                          onChange={(e) => setGeo({ transformParams: { ...tp, [sl.key]: Number(e.target.value) } })}
+                        />
+                        <output>{F(tp[sl.key] ?? 0, 2)}</output>
+                      </label>
+                    ))}
+
                     <p className="hint-text">
-                      {transformLabel}: شکل نارنجی تصویر مثلث تحت تبدیل است. طول ضلع‌ها و زاویه‌ها در تبدیل‌های انتقال، دوران و تقارن حفظ می‌شوند.
+                      {transformLabel}: شکل نارنجی تصویر مثلث تحت تبدیل است. خط‌چین بنفش مسیر حرکت هر رأس را نشان می‌دهد و نقطه‌های متناظر با A′، B′ و C′ مشخص شده‌اند.{' '}
+                      {isRigidTransform(geo.transform)
+                        ? 'این تبدیل طول‌ها و زاویه‌ها را حفظ می‌کند؛ پس تصویر با مثلث اصلی همنهشت است.'
+                        : 'در این تبدیل زاویه‌ها حفظ می‌شوند و طول هر ضلع k برابر می‌شود؛ پس تصویر با مثلث اصلی متشابه است.'}
                     </p>
+
+                    {imageMetrics && (
+                      <div className="geo-compare">
+                        <div className="geo-compare-head">
+                          <span>ضلع / زاویه</span><span>شکل اصلی</span><span>تصویر</span><span>رابطه</span>
+                        </div>
+                        {([['AB', 'AB'], ['BC', 'BC'], ['CA', 'CA']] as const).map(([k]) => (
+                          <div key={k} className="geo-compare-row">
+                            <span>{k}</span>
+                            <span dir="ltr">{F(tri.sides[k], 2)}</span>
+                            <span dir="ltr">{F(imageMetrics.sides[k], 2)}</span>
+                            <span>{isRigidTransform(geo.transform) ? 'برابر' : `${F(tp.scale, 2)}×`}</span>
+                          </div>
+                        ))}
+                        {(['A', 'B', 'C'] as const).map((k) => (
+                          <div key={k} className="geo-compare-row">
+                            <span>زاویه {k}</span>
+                            <span dir="ltr">{F(tri.angles[k], 1)}°</span>
+                            <span dir="ltr">{F(imageMetrics.angles[k], 1)}°</span>
+                            <span>برابر</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {ghostFinal && transformT > 0.02 && (
                       <div className="coords-row">
                         <span dir="ltr">A′({F(ghostFinal[0].x, 1)}, {F(ghostFinal[0].y, 1)})</span>

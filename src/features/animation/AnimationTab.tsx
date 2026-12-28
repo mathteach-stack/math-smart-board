@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AnimationPresets } from './AnimationPresets';
 import {
   Play, Pause, StepBack, StepForward, RotateCcw, Repeat, Eye, Gauge, Film, SlidersHorizontal, Info, RotateCw
 } from 'lucide-react';
@@ -490,6 +491,16 @@ export function AnimationTab() {
     setPlaying(false);
   }, [sceneKey]);
 
+  // Presets can request an immediate replay by incrementing autoplayToken.
+  useEffect(() => {
+    if (!anim.autoplayToken) return;
+    stepRef.current = 0;
+    progressRef.current = 0;
+    setStepIndex(0);
+    setProgress(0);
+    setPlaying(true);
+  }, [anim.autoplayToken]);
+
   // RequestAnimationFrame player: progresses within a step, then moves to the next step.
   useEffect(() => {
     if (!playing) return;
@@ -687,6 +698,8 @@ export function AnimationTab() {
           </section>
         </aside>
       </div>
+
+      <AnimationPresets />
     </div>
   );
 }

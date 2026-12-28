@@ -145,6 +145,15 @@ export function AssistantTab() {
     setPending(false);
   };
 
+  // A quick question sent from the board workspace drawer is answered as soon as the tab opens.
+  useEffect(() => {
+    const prompt = assistant.pendingPrompt?.trim();
+    if (!prompt) return;
+    setAssistant({ ...assistantRef.current, pendingPrompt: undefined });
+    void sendMessage(prompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assistant.pendingPrompt]);
+
   const verifyProposed = () => {
     if (!verifyEquation.trim() || !verifyAnswer.trim()) {
       notify('معادله و پاسخ پیشنهادی را هر دو بنویس.', 'info');

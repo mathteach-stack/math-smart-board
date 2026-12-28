@@ -1,4 +1,6 @@
 import type { AppState, Project, Worksheet } from '../types';
+import { DEFAULT_TRANSFORM_PARAMS } from './geometry';
+import { createBoardState, hydrateBoard } from './boardPages';
 
 export function uid(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
@@ -19,7 +21,7 @@ export const DEFAULT_WORKSHEET: Worksheet = {
 export function createDefaultState(): AppState {
   return {
     version: 1,
-    board: { elements: [], background: 'grid' },
+    board: createBoardState(),
     expressions: {
       mode: 'math',
       input: '2/3 + 1/6',
@@ -43,6 +45,7 @@ export function createDefaultState(): AppState {
       showGrid: true,
       snap: true,
       transform: 'none',
+      transformParams: { ...DEFAULT_TRANSFORM_PARAMS },
       showMidpoints: false,
       showBisector: false
     },
@@ -97,13 +100,14 @@ export function hydrateState(raw: unknown): AppState {
   const data = raw as Partial<AppState>;
   return {
     version: 1,
-    board: { ...base.board, ...(data.board ?? {}) },
+    board: hydrateBoard(data.board),
     expressions: { ...base.expressions, ...(data.expressions ?? {}) },
     algebra: { ...base.algebra, ...(data.algebra ?? {}) },
     geometry: {
       ...base.geometry, ...(data.geometry ?? {}),
       triangle: { ...base.geometry.triangle, ...(data.geometry?.triangle ?? {}) },
-      circle: { ...base.geometry.circle, ...(data.geometry?.circle ?? {}) }
+      circle: { ...base.geometry.circle, ...(data.geometry?.circle ?? {}) },
+      transformParams: { ...DEFAULT_TRANSFORM_PARAMS, ...(data.geometry?.transformParams ?? {}) }
     },
     graph: {
       ...base.graph, ...(data.graph ?? {}),

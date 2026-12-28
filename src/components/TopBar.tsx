@@ -1,22 +1,24 @@
 import { useEffect, useRef, type ComponentType } from 'react';
 import {
   LayoutGrid, Sigma, Scale, Shapes, LineChart, Box, Play, Bot, FileText, FolderOpen,
-  Maximize, Settings, HelpCircle, GraduationCap, Users, Hash
+  Maximize, Settings, HelpCircle, GraduationCap, Users, Hash, FlaskConical, BookOpen, Presentation
 } from 'lucide-react';
 import type { TabId } from '../types';
 import { useApp } from '../context';
 
 export const TABS: { id: TabId; label: string; icon: ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
   { id: 'board', label: 'تخته ریاضی', icon: LayoutGrid },
-  { id: 'expressions', label: 'عبارت‌های ریاضی', icon: Sigma },
+  { id: 'lab', label: 'آزمایشگاه ریاضی', icon: FlaskConical },
+  { id: 'expressions', label: 'عبارت‌ها', icon: Sigma },
   { id: 'algebra', label: 'جبر و معادله', icon: Scale },
-  { id: 'geometry', label: 'آزمایشگاه هندسه', icon: Shapes },
+  { id: 'geometry', label: 'هندسه', icon: Shapes },
   { id: 'graph', label: 'نمودارها', icon: LineChart },
-  { id: 'three', label: 'فضای سه‌بعدی', icon: Box },
-  { id: 'animation', label: 'انیمیشن ریاضی', icon: Play },
-  { id: 'assistant', label: 'دستیار هوشمند', icon: Bot },
-  { id: 'worksheet', label: 'کاربرگ و آزمون', icon: FileText },
-  { id: 'projects', label: 'پروژه‌های من', icon: FolderOpen }
+  { id: 'three', label: 'سه‌بعدی', icon: Box },
+  { id: 'animation', label: 'انیمیشن', icon: Play },
+  { id: 'assistant', label: 'دستیار', icon: Bot },
+  { id: 'worksheet', label: 'کاربرگ', icon: FileText },
+  { id: 'library', label: 'کتابخانه', icon: BookOpen },
+  { id: 'projects', label: 'پروژه‌ها', icon: FolderOpen }
 ];
 
 interface TopBarProps {
@@ -24,9 +26,10 @@ interface TopBarProps {
   onTab: (tab: TabId) => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
+  onOpenTeaching: () => void;
 }
 
-export function TopBar({ activeTab, onTab, onOpenSettings, onOpenHelp }: TopBarProps) {
+export function TopBar({ activeTab, onTab, onOpenSettings, onOpenHelp, onOpenTeaching }: TopBarProps) {
   const { state, update, notify } = useApp();
   const { settings } = state;
   const tabbarRef = useRef<HTMLElement>(null);
@@ -61,16 +64,36 @@ export function TopBar({ activeTab, onTab, onOpenSettings, onOpenHelp }: TopBarP
 
   return (
     <header className="topbar no-print">
-      <div className="topbar-main">
-        <div className="brand" onClick={() => onTab('board')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onTab('board'); }}>
+      <div className="topbar-row">
+        <div className="brand" onClick={() => onTab('board')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onTab('board'); }} title="تخته هوشمند ریاضی — تألیف مهدی احمدی">
           <img src="/icon.svg" alt="" className="brand-logo" />
           <div className="brand-text">
             <strong>تخته هوشمند ریاضی</strong>
-            <span>پایه‌های هفتم، هشتم و نهم • تألیف: مهدی احمدی</span>
+            <span>پایه‌های هفتم، هشتم و نهم • مهدی احمدی</span>
           </div>
         </div>
 
+        <nav ref={tabbarRef} className="tabbar" aria-label="بخش‌های تخته هوشمند">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`tab-btn ${activeTab === id ? 'active' : ''}`}
+              onClick={() => onTab(id)}
+              aria-current={activeTab === id ? 'page' : undefined}
+              title={label}
+            >
+              <Icon size={16} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
         <div className="topbar-actions">
+          <button type="button" className="chip chip-teaching" onClick={onOpenTeaching} title="حالت تدریس کلاسی: نمایش تمام‌صفحه و مرحله‌به‌مرحله">
+            <Presentation size={16} />
+            <span>حالت تدریس</span>
+          </button>
           <button
             type="button"
             className={`chip role-chip ${settings.role === 'teacher' ? 'chip-teacher' : 'chip-student'}`}
@@ -78,38 +101,23 @@ export function TopBar({ activeTab, onTab, onOpenSettings, onOpenHelp }: TopBarP
             title="جابه‌جایی بین حالت معلم و دانش‌آموز"
           >
             {settings.role === 'teacher' ? <GraduationCap size={16} /> : <Users size={16} />}
-            <span>{settings.role === 'teacher' ? 'حالت معلم' : 'حالت دانش‌آموز'}</span>
+            <span className="chip-label">{settings.role === 'teacher' ? 'معلم' : 'دانش‌آموز'}</span>
           </button>
           <button type="button" className="chip" onClick={toggleNumerals} title="تغییر ارقام فرمول‌ها بین فارسی و انگلیسی">
             <Hash size={16} />
-            <span>{settings.numerals === 'fa' ? 'ارقام فارسی' : 'ارقام انگلیسی'}</span>
+            <span className="chip-label">{settings.numerals === 'fa' ? '۱۲۳' : '123'}</span>
           </button>
           <button type="button" className="icon-btn" onClick={onOpenSettings} title="تنظیمات نمایش و دستیار" aria-label="تنظیمات">
-            <Settings size={19} />
+            <Settings size={18} />
           </button>
           <button type="button" className="icon-btn" onClick={onOpenHelp} title="راهنما و کلیدهای میان‌بر" aria-label="راهنما">
-            <HelpCircle size={19} />
+            <HelpCircle size={18} />
           </button>
-          <button type="button" className="icon-btn icon-btn-accent" onClick={toggleFullscreen} title="تمام‌صفحه برای نمایش در کلاس" aria-label="تمام‌صفحه">
-            <Maximize size={19} />
+          <button type="button" className="icon-btn icon-btn-accent" onClick={() => { void toggleFullscreen(); }} title="تمام‌صفحه برای نمایش در کلاس" aria-label="تمام‌صفحه">
+            <Maximize size={18} />
           </button>
         </div>
       </div>
-
-      <nav ref={tabbarRef} className="tabbar" aria-label="بخش‌های تخته هوشمند">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`tab-btn ${activeTab === id ? 'active' : ''}`}
-            onClick={() => onTab(id)}
-            aria-current={activeTab === id ? 'page' : undefined}
-          >
-            <Icon size={17} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
     </header>
   );
 }
