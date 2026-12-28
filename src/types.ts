@@ -39,6 +39,12 @@ export interface BoardElement {
   expr?: string;
   src?: string;
   fontSize?: number;
+  /** Id of the uploaded PDF stored on this device (for image elements rendered from a PDF). */
+  pdfId?: string;
+  /** Current PDF page shown by this element (1-based). */
+  pdfPage?: number;
+  /** Total number of pages in the uploaded PDF. */
+  pdfPages?: number;
 }
 
 export type BoardBackground = 'grid' | 'dots' | 'plain' | 'ruled';

@@ -4,7 +4,8 @@ import {
   Undo2, Redo2, Trash2, Image as ImageIcon, FileUp, Download, Eye, EyeOff,
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Copy, Layers, Sigma, Check, X, Grid3X3, Eraser as ClearIcon, Plus,
   ZoomIn, ZoomOut, Maximize, Minimize, Scale, Shapes, LineChart, Box, RotateCcw, FlaskConical, Palette, Play,
-  Bot, BookOpen, FolderOpen, Settings as SettingsIcon, Pin, PinOff, PenLine, Info, Move
+  Bot, BookOpen, FolderOpen, Settings as SettingsIcon, Pin, PinOff, PenLine, Info, Move,
+  ChevronsRight, ChevronsLeft
 } from 'lucide-react';
 import { useApp } from '../../context';
 import type { AppState, BoardBackground, BoardElement, BoardPage, GeometryShape, SolidKind, TransformKind, AnimationTemplateId } from '../../types';
@@ -17,6 +18,10 @@ import { HandwritingPad } from '../lab/HandwritingPad';
 import {
   activeBoardPage, createBoardPage, duplicateBoardPage, faDigits, pageTitle, patchActiveElements
 } from '../../lib/boardPages';
+import {
+  FIRST_PDF_PAGE, clampPdfPage, fitImageSize, lastPdfPage, resizeImageBox, scaleImageBox, stepPdfPage, type Box as FileBox
+} from '../../lib/boardFiles';
+import { getBoardPdf, saveBoardPdf } from '../../lib/storage';
 
 type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse';
 type LeftCat = 'draw' | 'expressions' | 'algebra' | 'geometry' | 'graphs' | 'three' | 'transforms' | 'mathlab';
@@ -126,7 +131,7 @@ function clamp(v: number, min: number, max: number): number {
 function elementSnippet(el: BoardElement): string {
   if (el.type === 'text') return (el.text ?? '').slice(0, 26) || 'متن';
   if (el.type === 'formula') return (el.expr ?? '').slice(0, 28) || 'فرمول';
-  if (el.type === 'image') return 'تصویر واردشده';
+  if (el.type === 'image') return el.pdfId ? `PDF صفحه ${faDigits(el.pdfPage ?? 1)} از ${faDigits(el.pdfPages ?? 1)}` : 'تصویر واردشده';
   return ELEMENT_LABELS[el.type];
 }
 
@@ -161,6 +166,42 @@ function hitElement(el: BoardElement, p: Point, tolerance = 12): boolean {
       return p.x >= x && p.x <= x + (el.w ?? 0) && p.y >= y && p.y <= y + (el.h ?? 0);
     default:
       return false;
+  }
+}
+
+interface BoardPdfPageLike {
+  getViewport: (opts: { scale: number }) => { width: number; height: number };
+  render: (opts: Record<string, unknown>) => { promise: Promise<void> };
+}
+
+interface BoardPdfDocLike {
+  numPages: number;
+  getPage: (n: number) => Promise<BoardPdfPageLike>;
+  loadingTask?: { destroy?: () => Promise<void> | void };
+}
+
+/** Render one page of a stored board PDF to a PNG data URL. */
+async function renderBoardPdfPage(pdfId: string, pageNumber: number, scale = 1.6): Promise<{ src: string; width: number; height: number; pages: number }> {
+  const record = await getBoardPdf(pdfId);
+  if (!record) throw new Error('PDF_NOT_FOUND');
+  const pdfjs = await import('pdfjs-dist');
+  const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
+  // pdfjs transfers the buffer to its worker; pass a copy so the stored record stays usable.
+  const data = record.data.slice(0);
+  const pdf = (await pdfjs.getDocument({ data }).promise) as unknown as BoardPdfDocLike;
+  try {
+    const page = await pdf.getPage(clampPdfPage(pageNumber, pdf.numPages));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas');
+    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    return { src: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height, pages: pdf.numPages };
+  } finally {
+    try { void pdf.loadingTask?.destroy?.(); } catch { /* ignore */ }
   }
 }
 
@@ -284,6 +325,8 @@ export function BoardTab() {
   const eraseRef = useRef(false);
   const dragRef = useRef<{ id: string; start: Point; originalAll: BoardElement[]; original: BoardElement; moved: boolean } | null>(null);
   const resizeRef = useRef<{ side: 'left' | 'right'; startX: number; startWidth: number } | null>(null);
+  const imageResizeRef = useRef<{ id: string; original: BoardElement; originalAll: BoardElement[]; aspect: number; start: Point; moved: boolean } | null>(null);
+  const pdfRenderTokenRef = useRef(0);
 
   const selected = pageElements.find((el) => el.id === selectedId) ?? null;
 
@@ -700,20 +743,20 @@ export function BoardTab() {
     setSelectedId(el.id);
   };
 
-  const addImage = (src: string, naturalW: number, naturalH: number) => {
-    const maxW = 560;
-    const maxH = 420;
-    const scale = Math.min(maxW / Math.max(1, naturalW), maxH / Math.max(1, naturalH), 1);
-    const w = Math.max(60, naturalW * scale);
-    const h = Math.max(40, naturalH * scale);
+  const addImage = (
+    src: string, naturalW: number, naturalH: number,
+    pdf?: { id: string; page: number; pages: number }
+  ) => {
+    const { w, h } = fitImageSize(naturalW, naturalH);
     const offset = (elementsRef.current.length % 5) * 24;
     const el: BoardElement = {
       id: uid('el'), type: 'image', color: '#334155', strokeWidth: 0, visible: true,
-      x: 80 + offset, y: 70 + offset, w, h, src
+      x: 80 + offset, y: 70 + offset, w, h, src,
+      ...(pdf ? { pdfId: pdf.id, pdfPage: pdf.page, pdfPages: pdf.pages } : {})
     };
     commit([...elementsRef.current, el]);
     setSelectedId(el.id);
-    notify('تصویر روی تخته قرار گرفت. با ابزار انتخاب می‌توانی آن را جابه‌جا کنی.', 'success');
+    if (!pdf) notify('تصویر روی تخته قرار گرفت. با ابزار انتخاب آن را جابه‌جا کن، از گوشه اندازه‌اش را تغییر بده یا بزرگ و کوچک کن.', 'success');
   };
 
   const onImageFile = (file: File | undefined) => {
@@ -739,24 +782,12 @@ export function BoardTab() {
     }
     setBusy('pdf');
     try {
-      const pdfjs = await import('pdfjs-dist');
-      const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-      pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
       const data = await file.arrayBuffer();
-      const pdf = await pdfjs.getDocument({ data }).promise;
-      const page = await pdf.getPage(1);
-      const viewport = page.getViewport({ scale: 1.6 });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('canvas');
-      const renderTask = page.render({ canvas, canvasContext: ctx, viewport } as Parameters<typeof page.render>[0]);
-      await renderTask.promise;
-      const src = canvas.toDataURL('image/png');
-      addImage(src, canvas.width, canvas.height);
-      notify(`صفحه اول PDF (${pdf.numPages} صفحه) روی تخته قرار گرفت.`, 'success');
-      void pdf.loadingTask.destroy();
+      const pdfId = uid('pdf');
+      await saveBoardPdf({ id: pdfId, name: file.name, size: file.size, addedAt: Date.now(), data });
+      const rendered = await renderBoardPdfPage(pdfId, 1);
+      addImage(rendered.src, rendered.width, rendered.height, { id: pdfId, page: 1, pages: rendered.pages });
+      notify(`PDF (${faDigits(rendered.pages)} صفحه) روی تخته قرار گرفت. صفحه اول نمایش داده می‌شود؛ با دکمه‌های بالای تصویر بین صفحه‌ها جابه‌جا شو.`, 'success');
     } catch (error) {
       console.error('PDF import failed:', error);
       notify('خواندن PDF ممکن نشد. فایل ممکن است رمزدار یا خراب باشد. می‌توانی صفحه را به‌صورت تصویر وارد کنی.', 'error');
@@ -764,6 +795,86 @@ export function BoardTab() {
       setBusy(null);
     }
   };
+
+  const zoomImageElement = (el: BoardElement, factor: number) => {
+    const box: FileBox = { x: el.x ?? 0, y: el.y ?? 0, w: el.w ?? 100, h: el.h ?? 100 };
+    const next = scaleImageBox(box, factor, BOARD_W, BOARD_H);
+    commit(elementsRef.current.map((item) => (item.id === el.id ? { ...item, ...next } : item)));
+  };
+
+  const goToPdfPage = async (el: BoardElement, target: number) => {
+    if (!el.pdfId) return;
+    const pages = el.pdfPages ?? 1;
+    const page = clampPdfPage(target, pages);
+    if (page === (el.pdfPage ?? 1)) return;
+    const token = ++pdfRenderTokenRef.current;
+    setBusy('pdf-page');
+    try {
+      const rendered = await renderBoardPdfPage(el.pdfId, page);
+      if (token !== pdfRenderTokenRef.current) return;
+      const current = elementsRef.current.find((item) => item.id === el.id);
+      if (!current) return;
+      commit(elementsRef.current.map((item) => (
+        item.id === el.id ? { ...item, src: rendered.src, pdfPage: page, pdfPages: rendered.pages } : item
+      )));
+      notify(`صفحه ${faDigits(page)} از ${faDigits(rendered.pages)} PDF نمایش داده شد.`, 'success');
+    } catch (error) {
+      console.error('PDF page render failed:', error);
+      if (token === pdfRenderTokenRef.current) {
+        notify('نمایش این صفحه PDF ممکن نشد. فایل ممکن است در حافظه این دستگاه پیدا نشود یا خراب باشد.', 'error');
+      }
+    } finally {
+      if (token === pdfRenderTokenRef.current) setBusy(null);
+    }
+  };
+
+  const startImageResize = (el: BoardElement) => (e: ReactPointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedId(el.id);
+    const w = Math.max(1, el.w ?? 100);
+    const h = Math.max(1, el.h ?? 100);
+    imageResizeRef.current = {
+      id: el.id, original: el, originalAll: elementsRef.current, aspect: w / h,
+      start: toWorld(e.clientX, e.clientY), moved: false
+    };
+  };
+
+  // Resizing uploaded images/PDF pages by dragging the corner handle.
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const resize = imageResizeRef.current;
+      if (!resize) return;
+      const p = toWorld(e.clientX, e.clientY);
+      if (Math.abs(p.x - resize.start.x) < 1 && Math.abs(p.y - resize.start.y) < 1) return;
+      resize.moved = true;
+      const origin: FileBox = {
+        x: resize.original.x ?? 0, y: resize.original.y ?? 0,
+        w: resize.original.w ?? 100, h: resize.original.h ?? 100
+      };
+      const next = resizeImageBox(origin, p, resize.aspect, BOARD_W, BOARD_H);
+      applyElements(elementsRef.current.map((el) => (el.id === resize.id ? { ...el, ...next } : el)));
+    };
+    const onUp = () => {
+      const resize = imageResizeRef.current;
+      if (!resize) return;
+      if (resize.moved) {
+        pastRef.current.push(resize.originalAll);
+        if (pastRef.current.length > 60) pastRef.current.shift();
+        futureRef.current = [];
+        setHistoryTick((t) => t + 1);
+      }
+      imageResizeRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [applyElements, toWorld]);
 
   const exportBoard = async (kind: 'png' | 'svg') => {
     const node = layerRef.current;
@@ -1106,6 +1217,26 @@ export function BoardTab() {
                                 <span>رنگ</span>
                                 <input type="color" className="color-input-wide" value={selected.color} onChange={(e) => updateSelected({ color: e.target.value })} />
                               </label>
+                              {selected.type === 'image' && (
+                                <div className="side-section">
+                                  <div className="side-label">اندازه تصویر: {faDigits(Math.round(selected.w ?? 0))}×{faDigits(Math.round(selected.h ?? 0))}</div>
+                                  <div className="btn-row">
+                                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => zoomImageElement(selected, 1.15)}><ZoomIn size={15} /> بزرگ‌تر</button>
+                                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => zoomImageElement(selected, 1 / 1.15)}><ZoomOut size={15} /> کوچک‌تر</button>
+                                  </div>
+                                  {selected.pdfId && (
+                                    <>
+                                      <div className="side-label ws-mt">صفحه PDF: {faDigits(selected.pdfPage ?? 1)} از {faDigits(selected.pdfPages ?? 1)}</div>
+                                      <div className="btn-row">
+                                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void goToPdfPage(selected, FIRST_PDF_PAGE); }} disabled={busy === 'pdf-page' || (selected.pdfPage ?? 1) <= FIRST_PDF_PAGE} title="صفحه اول" aria-label="صفحه اول PDF"><ChevronsRight size={15} /></button>
+                                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void goToPdfPage(selected, stepPdfPage(selected.pdfPage ?? 1, -1, selected.pdfPages ?? 1)); }} disabled={busy === 'pdf-page' || (selected.pdfPage ?? 1) <= FIRST_PDF_PAGE} title="صفحه قبل" aria-label="صفحه قبل PDF"><ChevronRight size={15} /> قبلی</button>
+                                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void goToPdfPage(selected, stepPdfPage(selected.pdfPage ?? 1, 1, selected.pdfPages ?? 1)); }} disabled={busy === 'pdf-page' || (selected.pdfPage ?? 1) >= (selected.pdfPages ?? 1)} title="صفحه بعد" aria-label="صفحه بعد PDF">بعدی <ChevronLeft size={15} /></button>
+                                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void goToPdfPage(selected, lastPdfPage(selected.pdfPages ?? 1)); }} disabled={busy === 'pdf-page' || (selected.pdfPage ?? 1) >= (selected.pdfPages ?? 1)} title="صفحه آخر" aria-label="صفحه آخر PDF"><ChevronsLeft size={15} /></button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                               {selected.type !== 'image' && (
                                 <label className="field-label">
                                   <span>{selected.type === 'formula' || selected.type === 'text' ? 'اندازه' : 'ضخامت'}: {selected.type === 'formula' || selected.type === 'text' ? (selected.fontSize ?? 36) : strokeWidthFor(selected)}</span>
@@ -1319,6 +1450,81 @@ export function BoardTab() {
                   );
                 })}
 
+                {pageElements.filter((el) => el.type === 'image' && el.visible !== false).map((el) => {
+                  if (el.id !== selectedId) return null;
+                  const x = el.x ?? 0;
+                  const y = el.y ?? 0;
+                  const w = el.w ?? 100;
+                  const h = el.h ?? 100;
+                  const pdfPage = el.pdfPage ?? 1;
+                  const pdfPages = el.pdfPages ?? 1;
+                  const busyPage = busy === 'pdf-page';
+                  return (
+                    <div key={`img-ctl-${el.id}`}>
+                      <div
+                        className="board-img-controls no-print"
+                        data-export-ignore="true"
+                        dir="rtl"
+                        style={{
+                          left: `${(x / BOARD_W) * 100}%`,
+                          top: `${(y / BOARD_H) * 100}%`,
+                          ...(y > 80 ? { transform: 'translateY(-100%)' } : {})
+                        }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        role="toolbar"
+                        aria-label={el.pdfId ? 'کنترل صفحه و اندازه PDF' : 'کنترل اندازه تصویر'}
+                      >
+                        <button type="button" className="tb-btn" onClick={() => zoomImageElement(el, 1 / 1.15)} title="کوچک‌تر کردن تصویر" aria-label="کوچک‌تر کردن تصویر"><ZoomOut size={17} /></button>
+                        <button type="button" className="tb-btn" onClick={() => zoomImageElement(el, 1.15)} title="بزرگ‌تر کردن تصویر" aria-label="بزرگ‌تر کردن تصویر"><ZoomIn size={17} /></button>
+                        {el.pdfId && (
+                          <>
+                            <span className="tb-sep" />
+                            <button type="button" className="tb-btn" onClick={() => { void goToPdfPage(el, FIRST_PDF_PAGE); }} disabled={busyPage || pdfPage <= FIRST_PDF_PAGE} title="صفحه اول PDF" aria-label="صفحه اول PDF"><ChevronsRight size={17} /></button>
+                            <button type="button" className="tb-btn" onClick={() => { void goToPdfPage(el, stepPdfPage(pdfPage, -1, pdfPages)); }} disabled={busyPage || pdfPage <= FIRST_PDF_PAGE} title="صفحه قبل PDF" aria-label="صفحه قبل PDF"><ChevronRight size={17} /></button>
+                            <input
+                              key={`${el.id}-${pdfPage}`}
+                              className="board-img-page-input"
+                              type="number"
+                              dir="ltr"
+                              min={1}
+                              max={pdfPages}
+                              defaultValue={pdfPage}
+                              disabled={busyPage}
+                              aria-label={`شماره صفحه PDF از ۱ تا ${faDigits(pdfPages)}`}
+                              title="شماره صفحه را بنویس و Enter بزن"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const value = Number((e.target as HTMLInputElement).value);
+                                  void goToPdfPage(el, value);
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const value = Number(e.target.value);
+                                if (value && value !== pdfPage) void goToPdfPage(el, value);
+                              }}
+                            />
+                            <span className="board-img-page-label">از {faDigits(pdfPages)}{busyPage ? ' • در حال نمایش…' : ''}</span>
+                            <button type="button" className="tb-btn" onClick={() => { void goToPdfPage(el, stepPdfPage(pdfPage, 1, pdfPages)); }} disabled={busyPage || pdfPage >= pdfPages} title="صفحه بعد PDF" aria-label="صفحه بعد PDF"><ChevronLeft size={17} /></button>
+                            <button type="button" className="tb-btn" onClick={() => { void goToPdfPage(el, lastPdfPage(pdfPages)); }} disabled={busyPage || pdfPage >= pdfPages} title="صفحه آخر PDF" aria-label="صفحه آخر PDF"><ChevronsLeft size={17} /></button>
+                          </>
+                        )}
+                        <span className="tb-sep" />
+                        <span className="board-img-size-label">{faDigits(Math.round(w))}×{faDigits(Math.round(h))}</span>
+                      </div>
+                      <div
+                        className="board-img-resize no-print"
+                        data-export-ignore="true"
+                        style={{ left: `${((x + w) / BOARD_W) * 100}%`, top: `${((y + h) / BOARD_H) * 100}%` }}
+                        onPointerDown={startImageResize(el)}
+                        title="کشیدن برای تغییر اندازه"
+                        role="slider"
+                        aria-label="تغییر اندازه تصویر یا صفحه PDF"
+                        aria-valuenow={Math.round(w)}
+                      ><Scale size={15} /></div>
+                    </div>
+                  );
+                })}
+
                 {pageElements.length === 0 && !draft && (
                   <div className="board-empty-hint" data-export-ignore="true">
                     <div className="empty-icon"><Pen size={26} /></div>
@@ -1339,7 +1545,7 @@ export function BoardTab() {
             <span><kbd dir="ltr">Alt+2</kbd> پنل مدیریت</span>
             <span><kbd dir="ltr">PageUp / PageDown</kbd> صفحه قبل و بعد</span>
             <span className="board-status">
-              {busy === 'png' || busy === 'svg' ? 'در حال ساخت خروجی…' : busy === 'pdf' ? 'در حال خواندن PDF…' : `${activePage.title} • صفحه ${faDigits(pageIndex + 1)} از ${faDigits(pages.length)} • ${faDigits(pageElements.length)} شیء • بزرگ‌نمایی ${faDigits(Math.round(zoom * 100))}٪`}
+              {busy === 'png' || busy === 'svg' ? 'در حال ساخت خروجی…' : busy === 'pdf' ? 'در حال خواندن PDF…' : busy === 'pdf-page' ? 'در حال نمایش صفحه PDF…' : `${activePage.title} • صفحه ${faDigits(pageIndex + 1)} از ${faDigits(pages.length)} • ${faDigits(pageElements.length)} شیء • بزرگ‌نمایی ${faDigits(Math.round(zoom * 100))}٪`}
             </span>
           </div>
 
@@ -1432,10 +1638,10 @@ export function BoardTab() {
                             <div className="btn-row">
                               <button type="button" className="btn btn-ghost btn-sm" onClick={() => imageInputRef.current?.click()}><ImageIcon size={16} /> تصویر</button>
                               <button type="button" className="btn btn-ghost btn-sm" onClick={() => pdfInputRef.current?.click()} disabled={busy === 'pdf'}>
-                                <FileUp size={16} /> {busy === 'pdf' ? 'در حال خواندن…' : 'PDF (صفحه اول)'}
+                                <FileUp size={16} /> {busy === 'pdf' ? 'در حال خواندن…' : 'PDF'}
                               </button>
                             </div>
-                            <p className="hint-text">PDF به تصویر تبدیل و روی تخته گذاشته می‌شود؛ این کار بدون اینترنت انجام می‌شود.</p>
+                            <p className="hint-text">PDF بدون اینترنت به تصویر تبدیل و روی تخته گذاشته می‌شود. تصویر یا صفحه PDF را با ابزار انتخاب جابه‌جا کن، از گوشه اندازه‌اش را بکش یا با دکمه‌های بالای آن بزرگ و کوچک کن. برای PDF با دکمه‌های بالای تصویر بین صفحه‌ها جابه‌جا شو، به صفحه اول یا آخر برو یا شماره صفحه را بنویس.</p>
                           </div>
                           <div className="side-section">
                             <div className="side-label">صفحه‌کلید میان‌بر</div>

@@ -2,10 +2,11 @@ import type { AppState, Grade, Project } from '../types';
 import { hydrateState } from './defaults';
 
 const DB_NAME = 'riazi-smart-board-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const PROJECTS = 'projects';
 const KV = 'kv';
 const LIBRARY = 'library';
+const BOARD_PDFS = 'boardPdfs';
 const FALLBACK_PROJECTS = 'riazi.projects.fallback';
 const FALLBACK_CURRENT = 'riazi.current.fallback';
 
@@ -21,6 +22,7 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV, { keyPath: 'key' });
       if (!db.objectStoreNames.contains(LIBRARY)) db.createObjectStore(LIBRARY, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(BOARD_PDFS)) db.createObjectStore(BOARD_PDFS, { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('باز کردن پایگاه داده ممکن نشد.'));
@@ -204,6 +206,53 @@ export async function deleteLibraryFile(id: string): Promise<void> {
     db.close();
   } catch {
     throw new Error('حذف فایل از کتابخانه ممکن نشد.');
+  }
+}
+
+/** A PDF uploaded to the board so its pages can be shown and changed later. */
+export interface BoardPdfRecord {
+  id: string;
+  name: string;
+  size: number;
+  addedAt: number;
+  data: ArrayBuffer;
+}
+
+export async function getBoardPdf(id: string): Promise<BoardPdfRecord | null> {
+  if (!id) return null;
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(BOARD_PDFS, 'readonly');
+    const item = await requestToPromise(tx.objectStore(BOARD_PDFS).get(id) as IDBRequest<BoardPdfRecord | undefined>);
+    db.close();
+    return item ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveBoardPdf(record: BoardPdfRecord): Promise<void> {
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(BOARD_PDFS, 'readwrite');
+    tx.objectStore(BOARD_PDFS).put(record);
+    await txDone(tx);
+    db.close();
+  } catch {
+    throw new Error('ذخیره فایل PDF در حافظه مرورگر ممکن نشد. ممکن است فایل بزرگ باشد یا حافظه کافی نباشد.');
+  }
+}
+
+export async function deleteBoardPdf(id: string): Promise<void> {
+  if (!id) return;
+  try {
+    const db = await openDatabase();
+    const tx = db.transaction(BOARD_PDFS, 'readwrite');
+    tx.objectStore(BOARD_PDFS).delete(id);
+    await txDone(tx);
+    db.close();
+  } catch {
+    // Deleting a stored PDF is best effort.
   }
 }
 
