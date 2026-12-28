@@ -9,6 +9,9 @@ import './styles.css';
 import App from './App';
 
 // PWA: the production build is precached and works offline after the first load.
-registerSW({ immediate: true });
+// Service workers cannot be registered from file://, so skip it for the standalone file.
+if (location.protocol !== 'file:') {
+  registerSW({ immediate: true });
+}
 
 createRoot(document.getElementById('root')!).render(<App />);

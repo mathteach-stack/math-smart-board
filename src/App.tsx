@@ -9,6 +9,7 @@ import {
 } from './lib/storage';
 import { equationToTex, solveEquation } from './lib/algebra';
 import { expressionToTex } from './lib/coreMath';
+import { BRAND_ICON_URL } from './lib/brand';
 import { TopBar } from './components/TopBar';
 import { HelpModal, SettingsModal } from './components/AppModals';
 import { BoardTab } from './features/board/BoardTab';
@@ -250,7 +251,7 @@ export default function App() {
   if (!hydrated) {
     return (
       <div dir="rtl" lang="fa" className="app-loading">
-        <img src="/icon.svg" alt="" className="loading-logo" />
+        <img src={BRAND_ICON_URL} alt="" className="loading-logo" />
         <h1>تخته هوشمند ریاضی</h1>
         <p>در حال آماده‌سازی تخته، ابزارها و پروژه‌های ذخیره‌شده…</p>
         <div className="loader-bar"><span /></div>

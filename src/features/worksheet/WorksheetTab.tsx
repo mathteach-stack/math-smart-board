@@ -6,6 +6,7 @@ import {
 import { useApp } from '../../context';
 import type { Grade, QuestionType, Worksheet, WorksheetQuestion } from '../../types';
 import { uid } from '../../lib/defaults';
+import { BRAND_ICON_URL } from '../../lib/brand';
 import {
   GRADE_LABELS, QUESTION_TYPE_LABELS, SUBJECTS, checkAnswer, generateQuestions
 } from '../../lib/worksheetGen';
@@ -428,7 +429,7 @@ export function WorksheetTab() {
           <article className="worksheet-sheet" id="worksheet-print">
             <header className="sheet-header">
               <div className="sheet-brand">
-                <img src="/icon.svg" alt="" />
+                <img src={BRAND_ICON_URL} alt="" />
                 <div><strong>تخته هوشمند ریاضی</strong><span>کاربرگ آموزشی • {GRADE_LABELS[worksheet.grade]}</span></div>
               </div>
               <div className="sheet-title-block">

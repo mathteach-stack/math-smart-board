@@ -1,12 +1,13 @@
 {
   "name": "riazi-smart-board",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "تخته هوشمند تعاملی ریاضی برای پایه‌های هفتم، هشتم و نهم",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && vite build",
+    "build:standalone": "vite build --config vite.standalone.config.ts",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "server": "node server/index.mjs",
     "test": "vitest run",

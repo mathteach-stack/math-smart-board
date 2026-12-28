@@ -185,7 +185,7 @@ async function renderBoardPdfPage(pdfId: string, pageNumber: number, scale = 1.6
   const record = await getBoardPdf(pdfId);
   if (!record) throw new Error('PDF_NOT_FOUND');
   const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  const workerModule = await import('../../lib/pdfWorker');
   pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
   // pdfjs transfers the buffer to its worker; pass a copy so the stored record stays usable.
   const data = record.data.slice(0);

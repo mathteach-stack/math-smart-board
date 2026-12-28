@@ -6,6 +6,12 @@ export interface AiHealth {
   message?: string;
 }
 
+const FILE_MODE_MESSAGE = 'دستیار آنلاین در حالت فایل مستقل (file://) در دسترس نیست، چون به سرور نیاز دارد. دستیار آفلاین در دسترس است.';
+
+function isFileProtocol(): boolean {
+  return typeof location !== 'undefined' && location.protocol === 'file:';
+}
+
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 12000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -18,6 +24,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 1200
 
 /** Ask the optional local proxy whether an upstream model is configured. Never sends a key from the browser. */
 export async function checkAiHealth(): Promise<AiHealth> {
+  if (isFileProtocol()) return { available: false, message: FILE_MODE_MESSAGE };
   try {
     const response = await fetchWithTimeout('/api/ai/health', { headers: { Accept: 'application/json' } }, 4000);
     if (!response.ok) return { available: false, message: 'سرویس دستیار آنلاین در دسترس نیست.' };
@@ -30,6 +37,7 @@ export async function checkAiHealth(): Promise<AiHealth> {
 
 /** Send a chat turn to the server-side proxy. The API key stays in the server environment. */
 export async function askOnlineAI(history: ChatMessage[], message: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+  if (isFileProtocol()) return { ok: false, error: FILE_MODE_MESSAGE };
   const recent = history
     .filter((m) => m.role === 'user' || m.role === 'assistant')
     .slice(-8)

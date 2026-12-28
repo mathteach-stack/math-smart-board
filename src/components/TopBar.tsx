@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { TabId } from '../types';
 import { useApp } from '../context';
+import { BRAND_ICON_URL } from '../lib/brand';
 
 export const TABS: { id: TabId; label: string; icon: ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
   { id: 'board', label: 'تخته ریاضی', icon: LayoutGrid },
@@ -66,7 +67,7 @@ export function TopBar({ activeTab, onTab, onOpenSettings, onOpenHelp, onOpenTea
     <header className="topbar no-print">
       <div className="topbar-row">
         <div className="brand" onClick={() => onTab('board')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onTab('board'); }} title="تخته هوشمند ریاضی — تألیف مهدی احمدی">
-          <img src="/icon.svg" alt="" className="brand-logo" />
+          <img src={BRAND_ICON_URL} alt="" className="brand-logo" />
           <div className="brand-text">
             <strong>تخته هوشمند ریاضی</strong>
             <span>پایه‌های هفتم، هشتم و نهم • مهدی احمدی</span>

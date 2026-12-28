@@ -81,7 +81,7 @@ interface PdfDocLike {
 
 async function loadPdfjs() {
   const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  const workerModule = await import('../../lib/pdfWorker');
   pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
   return pdfjs;
 }
