@@ -35,7 +35,12 @@ interface CompiledEntry {
   error: string | null;
 }
 
-export function GraphingTab() {
+interface GraphingTabProps {
+  /** Hide the page heading when the graph tab is shown inside the lesson workspace. */
+  embedded?: boolean;
+}
+
+export function GraphingTab({ embedded = false }: GraphingTabProps = {}) {
   const { state, update, notify, persian } = useApp();
   const graph = state.graph;
   const graphRef = useRef(graph);
@@ -242,17 +247,19 @@ export function GraphingTab() {
   const visibleFeatures = compiled.map((entry, index) => ({ entry, index, feat: features[index] })).filter((x) => x.feat && x.entry.item.visible !== false);
 
   return (
-    <div className="tab-panel graph-tab">
-      <div className="page-heading">
-        <div>
-          <h1>نمودارها</h1>
-          <p>تابع‌ها را هم‌زمان رسم کن، ضریب‌ها را با لغزنده تغییر بده، تقاطع‌ها را ببین و ناحیه نامساوی را سایه بزن.</p>
+    <div className={`tab-panel graph-tab ${embedded ? 'embedded' : ''}`}>
+      {!embedded && (
+        <div className="page-heading">
+          <div>
+            <h1>نمودارها</h1>
+            <p>تابع‌ها را هم‌زمان رسم کن، ضریب‌ها را با لغزنده تغییر بده، تقاطع‌ها را ببین و ناحیه نامساوی را سایه بزن.</p>
+          </div>
+          <div className="heading-stats">
+            <span><Activity size={16} /> محاسبه دقیق نقطه‌ها</span>
+            <span><Move size={16} /> جابه‌جایی و بزرگ‌نمایی</span>
+          </div>
         </div>
-        <div className="heading-stats">
-          <span><Activity size={16} /> محاسبه دقیق نقطه‌ها</span>
-          <span><Move size={16} /> جابه‌جایی و بزرگ‌نمایی</span>
-        </div>
-      </div>
+      )}
 
       <div className="graph-layout">
         <section className="card graph-canvas-card">

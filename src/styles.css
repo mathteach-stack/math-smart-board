@@ -1795,3 +1795,20 @@ input[type="color"] { padding: 0; border: 1px solid var(--border); background: n
 .geo-vector-corner circle { fill: var(--c2); }
 .geo-vector-label { font-size: 13px; font-weight: 700; fill: var(--c1); font-family: 'Vazirmatn', Tahoma, sans-serif; paint-order: stroke; stroke: #fff; stroke-width: 3px; direction: ltr; }
 .pt-q .geo-point-ring { stroke: var(--c6); } .pt-q .geo-point-core { fill: var(--c6); }
+
+/* Geometry lab and graph tab inside the lesson workspace */
+.lesson-ws-toolbar { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; padding: 0.55rem 1rem 0; max-width: 1400px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.lesson-ws-tool-tab { display: inline-flex; align-items: center; gap: 0.35rem; border: 1.5px solid var(--border); background: #fff; color: #475569; border-radius: 0.7rem; padding: 0.42rem 0.75rem; font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+.lesson-ws-tool-tab:hover { background: var(--surface-2); }
+.lesson-ws-tool-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.lesson-ws-toolbar-note { flex: 1 1 14rem; font-size: 0.78rem; }
+.lesson-ws-tool { max-width: 1400px; width: 100%; margin: 0 auto; padding: 0.7rem 1rem 1.2rem; box-sizing: border-box; }
+.lesson-ws-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.lesson-ws-tool-title { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.95rem; }
+.lesson-ws-tool .embedded { padding: 0; }
+.lesson-ws-tool .embedded .geo-toolbar { margin-bottom: 0.8rem; }
+@media (max-width: 560px) {
+  .lesson-ws-toolbar { padding: 0.5rem 0.6rem 0; }
+  .lesson-ws-tool { padding: 0.6rem 0.6rem 1rem; }
+  .lesson-ws-tool-tab { padding: 0.38rem 0.6rem; font-size: 0.8rem; }
+}

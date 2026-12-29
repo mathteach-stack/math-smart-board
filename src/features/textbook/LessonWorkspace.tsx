@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight, ChevronRight, ChevronLeft, PlusCircle, Info, BookOpen, ListChecks, Lightbulb, X
+  ArrowRight, ChevronRight, ChevronLeft, PlusCircle, Info, BookOpen, ListChecks, Lightbulb, X, Shapes, LineChart
 } from 'lucide-react';
 import type { TBItem } from '../../data/textbook';
 import { BOOKS_BY_ID, ORIGIN_LABELS } from '../../data/textbook';
@@ -12,6 +12,8 @@ import { toPersianDigits } from '../../lib/digits';
 import { QuestionCard } from './QuestionCard';
 import { ActivityCard } from './ActivityCard';
 import { SceneStage } from './SceneStage';
+import { GeometryTab } from '../geometry/GeometryTab';
+import { GraphingTab } from '../graphing/GraphingTab';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -32,6 +34,7 @@ interface Props {
  */
 export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props) {
   const { addBoardTex, addBoardNote, persian } = useApp();
+  const [tool, setTool] = useState<'content' | 'geometry' | 'graph'>('content');
   const index = item ? items.findIndex((i) => i.id === item.id) : -1;
   const prevItem = index > 0 ? items[index - 1] : null;
   const nextItem = index >= 0 && index < items.length - 1 ? items[index + 1] : null;
@@ -55,6 +58,7 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
     if (item.type === 'animation' || item.scene) list.push('پخش مرحله‌به‌مرحله، سرعت، نوار زمان و پارامترهای صحنه');
     if (item.type === 'concept') list.push('متن مفهوم و افزودن یادداشت به تخته');
     if (item.tex && item.type !== 'formula') list.push('فرمول ریاضی مرتبط با این مورد');
+    list.push('آزمایشگاه هندسه و تب نمودارها در همین میز کار، بدون ترک درس');
     return list;
   }, [item]);
 
@@ -92,6 +96,34 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
         </div>
       </header>
 
+      <div className="lesson-ws-toolbar" role="tablist" aria-label="ابزارهای میز کار">
+        <button
+          type="button" role="tab" aria-selected={tool === 'content'}
+          className={`lesson-ws-tool-tab ${tool === 'content' ? 'active' : ''}`}
+          onClick={() => setTool('content')}
+        >
+          <BookOpen size={16} /> محتوای درس
+        </button>
+        <button
+          type="button" role="tab" aria-selected={tool === 'geometry'}
+          className={`lesson-ws-tool-tab ${tool === 'geometry' ? 'active' : ''}`}
+          onClick={() => setTool('geometry')}
+        >
+          <Shapes size={16} /> آزمایشگاه هندسه
+        </button>
+        <button
+          type="button" role="tab" aria-selected={tool === 'graph'}
+          className={`lesson-ws-tool-tab ${tool === 'graph' ? 'active' : ''}`}
+          onClick={() => setTool('graph')}
+        >
+          <LineChart size={16} /> نمودارها
+        </button>
+        <span className="hint-text lesson-ws-toolbar-note">
+          شکل هندسی و نمودار را همین‌جا، بدون ترک میز کار، ببین و تغییر بده؛ با «بازگشت به تدریس» درس دست‌نخورده می‌ماند.
+        </span>
+      </div>
+
+      {tool === 'content' ? (
       <div className="lesson-ws-body">
         <article className="card lesson-ws-main">
           <div className="lesson-ws-crumb">
@@ -174,6 +206,21 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
           </section>
         </aside>
       </div>
+      ) : (
+        <div className="lesson-ws-tool">
+          <div className="lesson-ws-tool-head">
+            <span className="lesson-ws-tool-title">
+              {tool === 'geometry' ? <Shapes size={18} /> : <LineChart size={18} />}
+              <strong>{tool === 'geometry' ? 'آزمایشگاه هندسه' : 'نمودارها'}</strong>
+              <span className="hint-text">برای دیدن شکل درس «{item.title}» — همین‌جا در میز کار</span>
+            </span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTool('content')}>
+              <BookOpen size={15} /> بازگشت به محتوای مورد
+            </button>
+          </div>
+          {tool === 'geometry' ? <GeometryTab embedded /> : <GraphingTab embedded />}
+        </div>
+      )}
     </div>
   );
 }

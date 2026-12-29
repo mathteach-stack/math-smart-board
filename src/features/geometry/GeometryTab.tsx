@@ -122,7 +122,12 @@ function unitPx(from: { x: number; y: number }, to: { x: number; y: number }) {
   return { x: dx / m, y: dy / m };
 }
 
-export function GeometryTab() {
+interface GeometryTabProps {
+  /** Hide the page heading when the lab is shown inside the lesson workspace. */
+  embedded?: boolean;
+}
+
+export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   const { state, update, notify, persian } = useApp();
   const geo = state.geometry;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -716,17 +721,19 @@ export function GeometryTab() {
   };
 
   return (
-    <div className="tab-panel geo-tab">
-      <div className="page-heading">
-        <div>
-          <h1>آزمایشگاه هندسه</h1>
-          <p>شکل را با دست بکش؛ طول‌ها، زاویه‌ها و رابطه‌های هندسی خودکار به‌روز می‌شوند.</p>
+    <div className={`tab-panel geo-tab ${embedded ? 'embedded' : ''}`}>
+      {!embedded && (
+        <div className="page-heading">
+          <div>
+            <h1>آزمایشگاه هندسه</h1>
+            <p>شکل را با دست بکش؛ طول‌ها، زاویه‌ها و رابطه‌های هندسی خودکار به‌روز می‌شوند.</p>
+          </div>
+          <div className="heading-stats">
+            <span><Activity size={16} /> اندازه‌گیری زنده</span>
+            <span><Shapes size={16} /> قیدهای هندسی پویا</span>
+          </div>
         </div>
-        <div className="heading-stats">
-          <span><Activity size={16} /> اندازه‌گیری زنده</span>
-          <span><Shapes size={16} /> قیدهای هندسی پویا</span>
-        </div>
-      </div>
+      )}
 
       <section className="card geo-toolbar">
         <div className="shape-tabs" role="tablist" aria-label="نوع شکل هندسی">

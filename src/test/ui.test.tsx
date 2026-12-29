@@ -10,6 +10,7 @@ import { LessonWorkspace } from '../features/textbook/LessonWorkspace';
 import { SceneStage } from '../features/textbook/SceneStage';
 import { ALL_ITEMS, getItem } from '../data/textbook';
 import { GeometryTab } from '../features/geometry/GeometryTab';
+import { GraphingTab } from '../features/graphing/GraphingTab';
 import type { AppState, AppContextValue } from '../types';
 
 function wrap(state: AppState, children: ReactNode) {
@@ -100,6 +101,31 @@ describe('shared controls and lesson workspace render without errors', () => {
     expect(html).toContain('Q(۱, −۳)');
     expect(html).toContain('تغییر عددی بردار');
     expect(html).toContain('aria-label="مقدار عددی جهت بردار θ (درجه)"');
+  });
+
+  it('offers the geometry lab and graph tab inside the lesson workspace', () => {
+    const activity = ALL_ITEMS.find((i) => i.type === 'activity')!;
+    const html = wrap(createDefaultState(), <LessonWorkspace item={activity} items={[activity]} open onClose={() => {}} onSelect={() => {}} />);
+    expect(html).toContain('role="tablist" aria-label="ابزارهای میز کار"');
+    expect(html).toContain('محتوای درس');
+    expect(html).toContain('آزمایشگاه هندسه');
+    expect(html).toContain('نمودارها');
+    expect(html).toContain('بدون ترک میز کار');
+  });
+
+  it('renders the embedded labs without their own page headings', () => {
+    const state = createDefaultState();
+    const geo = wrap(state, <GeometryTab embedded />);
+    const graph = wrap(state, <GraphingTab embedded />);
+    expect(geo).toContain('geo-tab embedded');
+    expect(geo).not.toContain('page-heading');
+    expect(geo).toContain('نوع شکل هندسی');
+    expect(graph).toContain('graph-tab embedded');
+    expect(graph).not.toContain('page-heading');
+    expect(graph).toContain('ضریب‌های پویا');
+    // The standalone tabs keep their headings.
+    expect(wrap(state, <GeometryTab />)).toContain('page-heading');
+    expect(wrap(state, <GraphingTab />)).toContain('page-heading');
   });
 
   it('keeps the teaching session when a state is saved and hydrated again', () => {
