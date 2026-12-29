@@ -5,7 +5,8 @@ export type { TransformParams };
 
 export type TabId =
   | 'board' | 'lab' | 'library' | 'expressions' | 'algebra' | 'geometry' | 'graph'
-  | 'three' | 'animation' | 'assistant' | 'worksheet' | 'projects';
+  | 'three' | 'animation' | 'assistant' | 'worksheet' | 'projects'
+  | 'textbook' | 'conceptAnim';
 
 export type Numerals = 'fa' | 'en';
 export type UserRole = 'teacher' | 'student';
@@ -252,5 +253,11 @@ export interface AppContextValue {
   saveProjectAs: (name: string) => Promise<void>;
   projectVersion: number;
   addBoardFormula: (expr: string, label?: string) => void;
+  /** Add a ready-made LaTeX formula card to the board. */
+  addBoardTex: (tex: string, label?: string) => void;
+  /** Add a plain Persian note to the board. */
+  addBoardNote: (text: string, label?: string) => void;
   animateEquation: (equation: string) => void;
+  /** Open the concept animation lab on the given textbook item. */
+  openConceptAnimation: (itemId: string) => void;
 }

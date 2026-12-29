@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ComponentType } from 'react';
 import {
   LayoutGrid, Sigma, Scale, Shapes, LineChart, Box, Play, Bot, FileText, FolderOpen,
-  Maximize, Settings, HelpCircle, GraduationCap, Users, Hash, FlaskConical, BookOpen, Presentation
+  Maximize, Settings, HelpCircle, GraduationCap, Users, Hash, FlaskConical, BookOpen, Presentation,
+  BookMarked, Clapperboard
 } from 'lucide-react';
 import type { TabId } from '../types';
 import { useApp } from '../context';
@@ -16,9 +17,11 @@ export const TABS: { id: TabId; label: string; icon: ComponentType<{ size?: numb
   { id: 'graph', label: 'نمودارها', icon: LineChart },
   { id: 'three', label: 'سه‌بعدی', icon: Box },
   { id: 'animation', label: 'انیمیشن', icon: Play },
+  { id: 'conceptAnim', label: 'انیمیشن مفهومی', icon: Clapperboard },
   { id: 'assistant', label: 'دستیار', icon: Bot },
   { id: 'worksheet', label: 'کاربرگ', icon: FileText },
   { id: 'library', label: 'کتابخانه', icon: BookOpen },
+  { id: 'textbook', label: 'کتاب درسی', icon: BookMarked },
   { id: 'projects', label: 'پروژه‌ها', icon: FolderOpen }
 ];
 

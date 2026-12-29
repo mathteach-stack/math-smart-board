@@ -1445,7 +1445,7 @@ export function BoardTab() {
                       onPointerDown={(e) => startDrag(e, el)}
                       title={elementSnippet(el)}
                     >
-                      <MathText expr={el.expr} />
+                      {el.expr?.startsWith('tex:') ? <MathText tex={el.expr.slice(4)} /> : <MathText expr={el.expr} />}
                     </div>
                   );
                 })}

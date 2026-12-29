@@ -25,6 +25,8 @@ import { ProjectsTab } from './features/projects/ProjectsTab';
 import { LabTab } from './features/lab/LabTab';
 import { LibraryTab } from './features/library/LibraryTab';
 import { TeachingMode } from './components/TeachingMode';
+import { TextbookTab } from './features/textbook/TextbookTab';
+import { ConceptAnimationLab } from './features/textbook/ConceptAnimationLab';
 
 type ToastType = 'success' | 'info' | 'error';
 interface Toast { id: string; message: string; type: ToastType }
@@ -40,6 +42,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [teachingOpen, setTeachingOpen] = useState(false);
+  const [animationItemId, setAnimationItemId] = useState<string | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -194,6 +197,46 @@ export default function App() {
     notify(label ? `${label} روی تخته قرار گرفت.` : 'فرمول روی تخته قرار گرفت.', 'success');
   }, [notify, update]);
 
+  const addBoardTex = useCallback((tex: string, label?: string) => {
+    const trimmed = tex.trim();
+    if (!trimmed) return;
+    const current = stateRef.current;
+    const currentElements = activeElements(current.board);
+    const offset = (currentElements.length % 6) * 26;
+    const element: BoardElement = {
+      id: uid('el'), type: 'formula', color: '#312e81', strokeWidth: 2, visible: true,
+      x: 110 + offset, y: 100 + offset, expr: `tex:${trimmed}`, fontSize: 54
+    };
+    update({ board: patchActiveElements(current.board, [...currentElements, element]) });
+    setActiveTab('board');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify(label ? `${label} روی تخته قرار گرفت.` : 'فرمول روی تخته قرار گرفت.', 'success');
+  }, [notify, update]);
+
+  const addBoardNote = useCallback((text: string, label?: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = stateRef.current;
+    const currentElements = activeElements(current.board);
+    const offset = (currentElements.length % 6) * 26;
+    const element: BoardElement = {
+      id: uid('el'), type: 'text', color: '#1e293b', strokeWidth: 2, visible: true,
+      x: 110 + offset, y: 120 + offset, text: trimmed, fontSize: 30
+    };
+    update({ board: patchActiveElements(current.board, [...currentElements, element]) });
+    setActiveTab('board');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify(label ? `${label} روی تخته قرار گرفت.` : 'یادداشت روی تخته قرار گرفت.', 'success');
+  }, [notify, update]);
+
+  const openConceptAnimation = useCallback((itemId: string) => {
+    setAnimationItemId(itemId);
+    setActiveTab('conceptAnim');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const consumeAnimationRequest = useCallback(() => setAnimationItemId(null), []);
+
   const animateEquation = useCallback((equation: string) => {
     try {
       const solution = solveEquation(equation);
@@ -216,8 +259,11 @@ export default function App() {
     saveProjectAs,
     projectVersion,
     addBoardFormula,
-    animateEquation
-  }), [state, update, notify, goToTab, saveProjectAs, projectVersion, addBoardFormula, animateEquation]);
+    addBoardTex,
+    addBoardNote,
+    animateEquation,
+    openConceptAnimation
+  }), [state, update, notify, goToTab, saveProjectAs, projectVersion, addBoardFormula, addBoardTex, addBoardNote, animateEquation, openConceptAnimation]);
 
   const renderTab = () => {
     switch (activeTab) {
@@ -230,6 +276,8 @@ export default function App() {
       case 'graph': return <GraphingTab />;
       case 'three': return <ThreeDTab />;
       case 'animation': return <AnimationTab />;
+      case 'conceptAnim': return <ConceptAnimationLab openId={animationItemId} onConsumed={consumeAnimationRequest} />;
+      case 'textbook': return <TextbookTab />;
       case 'assistant': return <AssistantTab />;
       case 'worksheet': return <WorksheetTab />;
       case 'projects':
