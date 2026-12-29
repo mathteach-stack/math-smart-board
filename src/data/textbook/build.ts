@@ -30,3 +30,14 @@ export function itemsFor(book: TBBookMeta, chapterNo: number, list: NewItem[]): 
     } as TBItem;
   });
 }
+
+/**
+ * Build activity items of one chapter. Activities live in their own file, so they get
+ * their own id prefix (`C705-A5-01`) to stay unique next to the chapter items.
+ */
+export function activitiesFor(book: TBBookMeta, chapterNo: number, list: NewItem[]): TBItem[] {
+  return itemsFor(book, chapterNo, list).map((item, index) => ({
+    ...item,
+    id: `${book.id}-A${chapterNo}-${String(index + 1).padStart(2, '0')}`
+  }));
+}

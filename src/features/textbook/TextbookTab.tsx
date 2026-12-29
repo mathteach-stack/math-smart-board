@@ -11,6 +11,7 @@ import {
 } from '../../data/textbook';
 import { SCENE_KIND_LABELS } from './scenes';
 import { QuestionCard } from './QuestionCard';
+import { ActivityCard } from './ActivityCard';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -75,7 +76,7 @@ export function TextbookTab() {
       <div className="page-heading">
         <div>
           <h1>کتاب درسی و کتابخانهٔ محتوا</h1>
-          <p>مفهوم‌ها، فرمول‌ها، پرسش‌های تعاملی و انیمیشن‌های مفهومی شش کتاب ریاضی هفتم، هشتم و نهم — همراه با ارجاع به صفحهٔ کتاب و گزارش پردازش.</p>
+          <p>مفهوم‌ها، فرمول‌ها، پرسش‌های تعاملی، انیمیشن‌های مفهومی و فعالیت‌های شش کتاب ریاضی هفتم، هشتم و نهم — همراه با ارجاع به صفحهٔ کتاب و گزارش پردازش.</p>
         </div>
         <div className="heading-stats">
           <span><BookMarked size={16} /> {num(TEXTBOOKS.length)} کتاب • {num(dashboard.totals.pages)} صفحه</span>
@@ -186,6 +187,8 @@ export function TextbookTab() {
                   {item.tex && item.type !== 'question' && <div className="tb-tex"><MathText tex={item.tex} block /></div>}
                   {item.type === 'question' ? (
                     <QuestionCard item={item} />
+                  ) : item.type === 'activity' ? (
+                    <ActivityCard item={item} />
                   ) : (
                     <div className="btn-row tb-item-actions">
                       {item.type === 'formula' && item.tex && (
@@ -222,7 +225,7 @@ export function TextbookTab() {
           <section className="card" style={{ marginTop: '1rem' }}>
             <div className="card-title-row"><h2><Info size={18} /> دربارهٔ این کتابخانه</h2></div>
             <p className="tb-item-body">
-              محتوای این بخش <strong>تألیفی و بر پایهٔ شش کتاب درسی رسمی</strong> است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد تا بتوانی آن را با کتاب اصلی مقابله کنی. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.
+              محتوای این بخش <strong>تألیفی و بر پایهٔ شش کتاب درسی رسمی</strong> است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. پرسش‌ها و <strong>فعالیت‌های کتاب‌ها</strong> با هدف، وسایل، مراحل قابل‌تیک‌زدن و نتیجهٔ مورد انتظار نوشته شده‌اند تا در کلاس یا خانه انجام شوند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد تا بتوانی آن را با کتاب اصلی مقابله کنی. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.
             </p>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setView('dashboard')}>
               <LayoutDashboard size={15} /> رفتن به گزارش پردازش

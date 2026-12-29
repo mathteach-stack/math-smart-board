@@ -108,6 +108,23 @@ describe('textbook dataset integrity', () => {
     expect(filterItems({ query: 'فیثاغورس' }).length).toBeGreaterThan(0);
   });
 
+  it('gives every book authored activities with steps and an expected result', () => {
+    const activities = ALL_ITEMS.filter((i) => i.type === 'activity');
+    expect(activities.length).toBeGreaterThanOrEqual(48);
+    for (const book of TEXTBOOKS) {
+      expect(activities.filter((a) => a.book === book.id).length, book.id).toBeGreaterThan(0);
+    }
+    for (const a of activities) {
+      expect(a.origin, a.id).toBe('supplementary');
+      expect((a.body ?? '').trim().length, a.id).toBeGreaterThan(20);
+      expect((a.hint ?? '').trim().length, a.id).toBeGreaterThan(5);
+      expect((a.answer ?? '').trim().length, a.id).toBeGreaterThan(5);
+      expect((a.solution ?? []).length, a.id).toBeGreaterThanOrEqual(3);
+    }
+    expect(filterItems({ type: 'activity' }).length).toBe(activities.length);
+    expect(computeDashboard().totals.activities).toBe(activities.length);
+  });
+
   it('computes dashboard numbers from real items without exceeding 100 percent', () => {
     const dash = computeDashboard();
     expect(dash.totals.pages).toBe(927);
