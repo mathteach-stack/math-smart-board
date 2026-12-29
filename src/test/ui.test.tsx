@@ -9,6 +9,7 @@ import { ActivityCard } from '../features/textbook/ActivityCard';
 import { LessonWorkspace } from '../features/textbook/LessonWorkspace';
 import { SceneStage } from '../features/textbook/SceneStage';
 import { ALL_ITEMS, getItem } from '../data/textbook';
+import { GeometryTab } from '../features/geometry/GeometryTab';
 import type { AppState, AppContextValue } from '../types';
 
 function wrap(state: AppState, children: ReactNode) {
@@ -79,6 +80,26 @@ describe('shared controls and lesson workspace render without errors', () => {
     expect(html).toContain('<svg');
     expect(html).toContain('مرحلهٔ');
     expect(html).toContain('سرعت پخش');
+  });
+
+  it('renders the independent vector tool with its components and coordinates', () => {
+    const state = createDefaultState();
+    state.geometry.shape = 'vector';
+    state.geometry.vector = { P: { x: -4, y: -1 }, Q: { x: 1, y: -3 } };
+    const html = wrap(state, <GeometryTab />);
+    expect(html).toContain('مشخصات بردار');
+    expect(html).toContain('مؤلفهٔ افقی dx');
+    expect(html).toContain('مؤلفهٔ عمودی dy');
+    expect(html).toContain('اندازهٔ بردار |v|');
+    expect(html).toContain('جهت θ');
+    expect(html).toContain('geo-vector-head');
+    expect(html).toContain('geo-vector-component');
+    // dy = -2 is shown with a negative sign; dx = 5 and the length sqrt(29) are shown too.
+    expect(html).toContain('−۲');
+    expect(html).toContain('P(−۴, −۱)');
+    expect(html).toContain('Q(۱, −۳)');
+    expect(html).toContain('تغییر عددی بردار');
+    expect(html).toContain('aria-label="مقدار عددی جهت بردار θ (درجه)"');
   });
 
   it('keeps the teaching session when a state is saved and hydrated again', () => {

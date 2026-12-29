@@ -1787,3 +1787,11 @@ input[type="color"] { padding: 0; border: 1px solid var(--border); background: n
   .geo-responsive { height: 60vh; min-height: 280px; }
   .geo-canvas-tools { margin-inline-start: 0; }
 }
+
+/* Independent vector tool on the geometry canvas */
+.geo-vector-line { stroke: var(--c1); stroke-width: 3.6; stroke-linecap: round; }
+.geo-vector-head { fill: var(--c1); stroke: var(--c1); stroke-width: 1; stroke-linejoin: round; }
+.geo-vector-component { stroke: var(--c2); stroke-width: 2; stroke-dasharray: 7 6; opacity: 0.85; }
+.geo-vector-corner circle { fill: var(--c2); }
+.geo-vector-label { font-size: 13px; font-weight: 700; fill: var(--c1); font-family: 'Vazirmatn', Tahoma, sans-serif; paint-order: stroke; stroke: #fff; stroke-width: 3px; direction: ltr; }
+.pt-q .geo-point-ring { stroke: var(--c6); } .pt-q .geo-point-core { fill: var(--c6); }

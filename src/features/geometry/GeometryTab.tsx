@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Triangle, Circle as CircleIcon, Workflow, CornerDownLeft, Grid3X3, Magnet, Play, Pause,
-  RotateCcw, Shapes, Activity, Info, Eye, ZoomIn, ZoomOut, Scan
+  RotateCcw, Shapes, Activity, Info, Eye, ZoomIn, ZoomOut, Scan, ArrowUpRight
 } from 'lucide-react';
 import { useApp } from '../../context';
 import type { GeometryShape, GeometryState, TransformKind, TransformParams } from '../../types';
@@ -15,6 +15,7 @@ import {
   DEFAULT_GEO_VIEW, clampGeoView, type GeoViewport, type ScreenSize
 } from '../../lib/viewport';
 import { MathText } from '../../components/MathText';
+import { describeDirection, pointFromVector, vectorInfo } from '../../lib/vectors';
 import { NumberSlider } from '../../components/NumberSlider';
 import { InfoTip } from '../../components/InfoTip';
 
@@ -22,13 +23,14 @@ const SNAP_STEP = 0.5;
 /** Safety limit only: the viewport (not the data) decides what is visible. */
 const WORLD_LIMIT = 100000;
 
-type DragKind = 'A' | 'B' | 'C' | 'O' | 'P';
+type DragKind = 'A' | 'B' | 'C' | 'O' | 'P' | 'V1' | 'V2';
 
 const SHAPES: { id: GeometryShape; label: string; icon: typeof Triangle; hint: string }[] = [
   { id: 'triangle', label: 'مثلث پویا', icon: Triangle, hint: 'رأس‌های A، B و C را بکش' },
   { id: 'circle', label: 'دایره', icon: CircleIcon, hint: 'مرکز O را جابه‌جا کن یا P را روی دایره بلغزان' },
   { id: 'parallel', label: 'خط موازی', icon: Workflow, hint: 'خط AB و نقطه C؛ خط موازی از C می‌گذرد' },
-  { id: 'perpendicular', label: 'خط عمود', icon: CornerDownLeft, hint: 'خط AB و نقطه C؛ خط عمود از C می‌گذرد' }
+  { id: 'perpendicular', label: 'خط عمود', icon: CornerDownLeft, hint: 'خط AB و نقطه C؛ خط عمود از C می‌گذرد' },
+  { id: 'vector', label: 'بردار', icon: ArrowUpRight, hint: 'نقطه‌های P و Q را بکش؛ بردار از P به Q است' }
 ];
 
 const TRANSFORMS: { id: TransformKind; label: string }[] = [
@@ -138,6 +140,9 @@ export function GeometryTab() {
   const setGeo = (patch: Partial<GeometryState>) => update({ geometry: { ...geo, ...patch } });
   const { A, B, C } = geo.triangle;
   const { O, P } = geo.circle;
+  const vecP = geo.vector.P;
+  const vecQ = geo.vector.Q;
+  const vec = vectorInfo(vecP, vecQ);
 
   // ---------- responsive viewport (world coordinates <-> screen pixels) ----------
   const view = useMemo(() => clampGeoView(geo.view), [geo.view]);
@@ -194,6 +199,12 @@ export function GeometryTab() {
   const changeShape = (shape: GeometryShape) => {
     dragRef.current = null;
     setDragging(null);
+    if (shape === 'vector') {
+      // Fit the vector and its two components into the current canvas size.
+      const next = { ...geo, shape, view: fitGeoView([vecP, vecQ, { x: vecQ.x, y: vecP.y }], size, 64) };
+      update({ geometry: next });
+      return;
+    }
     setGeo({ shape });
   };
 
@@ -233,6 +244,14 @@ export function GeometryTab() {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
     const raw = fromPx(((e.clientX - rect.left) / rect.width) * size.width, ((e.clientY - rect.top) / rect.height) * size.height);
+
+    if (geo.shape === 'vector' && (kind === 'V1' || kind === 'V2')) {
+      const current = state.geometry.vector;
+      const world = geo.snap ? snapPoint(raw, SNAP_STEP) : raw;
+      if (kind === 'V1') setGeo({ vector: { P: clampWorld(world), Q: current.Q } });
+      else setGeo({ vector: { P: current.P, Q: clampWorld(world) } });
+      return;
+    }
 
     if (geo.shape === 'circle' && (kind === 'O' || kind === 'P')) {
       const current = state.geometry.circle;
@@ -410,7 +429,9 @@ export function GeometryTab() {
 
   const fitAll = () => {
     const points: Point[] = [];
-    if (geo.shape === 'circle') {
+    if (geo.shape === 'vector') {
+      points.push(vecP, vecQ, { x: vecQ.x, y: vecP.y });
+    } else if (geo.shape === 'circle') {
       const r = Math.max(0.05, distance(O, P));
       points.push(O, P, { x: O.x - r, y: O.y - r }, { x: O.x + r, y: O.y + r });
     } else {
@@ -601,6 +622,45 @@ export function GeometryTab() {
     );
   };
 
+  const renderVector = () => {
+    const p = toPx(vecP);
+    const q = toPx(vecQ);
+    const dxPx = q.x - p.x;
+    const dyPx = q.y - p.y;
+    const lenPx = Math.hypot(dxPx, dyPx);
+    const ux = lenPx > 1e-6 ? dxPx / lenPx : 0;
+    const uy = lenPx > 1e-6 ? dyPx / lenPx : 0;
+    const head = 16;
+    const base = { x: q.x - ux * head, y: q.y - uy * head };
+    const normal = { x: -uy, y: ux };
+    const wing = head * 0.5;
+    const corner = toPx({ x: vecQ.x, y: vecP.y });
+    const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    const label = { x: mid.x + normal.x * 22, y: mid.y + normal.y * 22 };
+    const hasArrow = lenPx > 4;
+    return (
+      <g>
+        <line x1={p.x} y1={p.y} x2={corner.x} y2={corner.y} className="geo-vector-component" />
+        <line x1={corner.x} y1={corner.y} x2={q.x} y2={q.y} className="geo-vector-component" />
+        {Math.abs(vec.dx) > 1e-9 && Math.abs(vec.dy) > 1e-9 && (
+          <g className="geo-vector-corner"><circle cx={corner.x} cy={corner.y} r={3.5} /></g>
+        )}
+        {hasArrow && (
+          <polygon
+            points={`${q.x},${q.y} ${base.x + normal.x * wing},${base.y + normal.y * wing} ${base.x - normal.x * wing},${base.y - normal.y * wing}`}
+            className="geo-vector-head"
+          />
+        )}
+        <line x1={p.x} y1={p.y} x2={hasArrow ? base.x : q.x} y2={hasArrow ? base.y : q.y} className="geo-vector-line" />
+        {lenPx > 46 && (
+          <text x={label.x} y={label.y} textAnchor="middle" className="geo-vector-label">{`|v| = ${F(vec.magnitude, 2)}`}</text>
+        )}
+        <PointHandle kind="V1" p={vecP} label="P" className="pt-p" />
+        <PointHandle kind="V2" p={vecQ} label="Q" className="pt-q" />
+      </g>
+    );
+  };
+
   const renderParallel = () => {
     if (!perpInfo) return null;
     const [b1, b2] = extendToPx(A, baseDir.x, baseDir.y);
@@ -729,6 +789,7 @@ export function GeometryTab() {
               {geo.shape === 'circle' && renderCircle()}
               {geo.shape === 'parallel' && renderParallel()}
               {geo.shape === 'perpendicular' && renderPerpendicular()}
+              {geo.shape === 'vector' && renderVector()}
             </svg>
           </div>
           {geo.shape === 'triangle' && degenerate && (
@@ -887,6 +948,52 @@ export function GeometryTab() {
             </>
           )}
 
+          {geo.shape === 'vector' && (
+            <>
+              <section className="card measure-card">
+                <div className="card-title-row"><h2><ArrowUpRight size={18} /> مشخصات بردار</h2><span className="badge badge-ok">به‌روزرسانی خودکار</span></div>
+                <div className="measure-grid">
+                  <div><span>مؤلفهٔ افقی dx</span><strong dir="ltr">{F(vec.dx)}</strong></div>
+                  <div><span>مؤلفهٔ عمودی dy</span><strong dir="ltr">{F(vec.dy)}</strong></div>
+                  <div><span>اندازهٔ بردار |v|</span><strong dir="ltr">{F(vec.magnitude)}</strong></div>
+                  <div><span>جهت θ</span><strong dir="ltr">{F(vec.direction, 1)}°</strong></div>
+                </div>
+                <div className="coords-row">
+                  <span dir="ltr">P({F(vecP.x, 1)}, {F(vecP.y, 1)})</span>
+                  <span dir="ltr">Q({F(vecQ.x, 1)}, {F(vecQ.y, 1)})</span>
+                </div>
+                <p className="hint-text">جهت: {describeDirection(vec.dx, vec.dy, vec.magnitude)} • اندازه و جهت از رابطه‌های <MathText tex="|\\vec{v}| = \\sqrt{dx^2 + dy^2}" /> و <MathText tex="\\theta = \\operatorname{atan2}(dy, dx)" /> حساب می‌شوند.</p>
+              </section>
+              <section className="card">
+                <div className="card-title-row"><h2><Activity size={18} /> تغییر عددی بردار</h2></div>
+                <NumberSlider
+                  label="مؤلفهٔ افقی dx" value={vec.dx} min={-20} max={20} step={0.5} digits={2} resetValue={3} persian compact
+                  hint="مؤلفهٔ افقی میتواند منفی، صفر یا مثبت باشد. با تغییر آن، نقطهٔ Q افقی جابه‌جا می‌شود و نقطهٔ P ثابت می‌ماند."
+                  onChange={(value) => setGeo({ vector: { P: vecP, Q: clampWorld({ x: vecP.x + value, y: vecQ.y }) } })}
+                />
+                <NumberSlider
+                  label="مؤلفهٔ عمودی dy" value={vec.dy} min={-20} max={20} step={0.5} digits={2} resetValue={2} persian compact
+                  hint="مؤلفهٔ عمودی میتواند منفی، صفر یا مثبت باشد. با تغییر آن، نقطهٔ Q عمودی جابه‌جا می‌شود و نقطهٔ P ثابت می‌ماند."
+                  onChange={(value) => setGeo({ vector: { P: vecP, Q: clampWorld({ x: vecQ.x, y: vecP.y + value }) } })}
+                />
+                <NumberSlider
+                  label="اندازهٔ بردار |v|" value={vec.magnitude} min={0} max={40} step={0.1} digits={2} resetValue={Math.hypot(3, 2)} persian compact
+                  hint="طول بردار همیشه نامنفی است. با تغییر اندازه، جهت ثابت می‌ماند."
+                  onChange={(value) => setGeo({ vector: { P: vecP, Q: clampWorld(pointFromVector(vecP, value, vec.direction)) } })}
+                />
+                <NumberSlider
+                  label="جهت بردار θ (درجه)" value={vec.direction} min={-180} max={180} step={5} digits={1} resetValue={0} persian compact
+                  hint="زاویهٔ علامت‌دار از محور x مثبت و در خلاف جهت عقربه‌های ساعت؛ منفی یعنی ساعتگرد. با تغییر جهت، اندازه ثابت می‌ماند."
+                  onChange={(deg) => setGeo({ vector: { P: vecP, Q: clampWorld(pointFromVector(vecP, vec.magnitude, deg)) } })}
+                />
+                <div className="formula-inline">
+                  <MathText tex="\\vec{v} = \\overrightarrow{PQ} = (dx,\\; dy)" />
+                  <MathText tex="\\tan\\theta = \\dfrac{dy}{dx}" />
+                </div>
+                <p className="hint-text">خط‌چین‌های نارنجی، مؤلفهٔ افقی (dx) و مؤلفهٔ عمودی (dy) را نشان می‌دهند. پیکان از P به Q است؛ اگر Q را از P بگذرانی، جهت بردار ۱۸۰ درجه می‌چرخد و مؤلفه‌ها علامت عوض می‌کنند.</p>
+              </section>
+            </>
+          )}
           {(geo.shape === 'parallel' || geo.shape === 'perpendicular') && perpInfo && (
             <section className="card measure-card">
               <div className="card-title-row"><h2><Workflow size={18} /> رابطه خط‌ها</h2><span className="badge badge-ok">پویا</span></div>

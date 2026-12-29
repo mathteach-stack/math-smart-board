@@ -77,6 +77,7 @@ export function createDefaultState(): AppState {
       shape: 'triangle',
       triangle: { A: { x: 2, y: 1 }, B: { x: 7, y: 1 }, C: { x: 4, y: 5 } },
       circle: { O: { x: 5, y: 4 }, P: { x: 8, y: 4 } },
+      vector: { P: { x: 2, y: 2 }, Q: { x: 5, y: 4 } },
       showGrid: true,
       snap: true,
       transform: 'none',
@@ -145,6 +146,10 @@ export function hydrateState(raw: unknown): AppState {
       ...base.geometry, ...(data.geometry ?? {}),
       triangle: { ...base.geometry.triangle, ...(data.geometry?.triangle ?? {}) },
       circle: { ...base.geometry.circle, ...(data.geometry?.circle ?? {}) },
+      vector: {
+        P: { ...base.geometry.vector.P, ...(data.geometry?.vector?.P ?? {}) },
+        Q: { ...base.geometry.vector.Q, ...(data.geometry?.vector?.Q ?? {}) }
+      },
       transformParams: { ...DEFAULT_TRANSFORM_PARAMS, ...(data.geometry?.transformParams ?? {}) },
       view: clampGeoView(data.geometry?.view ? { ...DEFAULT_GEO_VIEW, ...data.geometry.view } : { ...DEFAULT_GEO_VIEW }),
       gridStep: typeof data.geometry?.gridStep === 'number' && data.geometry.gridStep > 0 ? data.geometry.gridStep : 'auto'

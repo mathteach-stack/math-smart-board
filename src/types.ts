@@ -103,7 +103,7 @@ export interface AlgebraState {
   error: string | null;
 }
 
-export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular';
+export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular' | 'vector';
 export type TransformKind =
   | 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate'
   | 'rotateAny' | 'central' | 'reflectAxis' | 'translateVec' | 'scale';
@@ -112,6 +112,8 @@ export interface GeometryState {
   shape: GeometryShape;
   triangle: { A: Point; B: Point; C: Point };
   circle: { O: Point; P: Point };
+  /** Independent vector from P to Q (components, length and direction). */
+  vector: { P: Point; Q: Point };
   showGrid: boolean;
   snap: boolean;
   transform: TransformKind;
