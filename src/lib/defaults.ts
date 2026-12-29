@@ -1,6 +1,40 @@
-import type { AppState, Project, Worksheet } from '../types';
+import type { AppState, Project, TextbookSessionState, Worksheet } from '../types';
 import { DEFAULT_TRANSFORM_PARAMS } from './geometry';
+import { DEFAULT_GEO_VIEW, clampGeoView } from './viewport';
 import { createBoardState, hydrateBoard } from './boardPages';
+import { LESSON_SECTION_IDS } from '../data/textbook/lesson';
+import type { TBGradeFilter } from '../data/textbook/types';
+
+const GRADE_FILTERS: TBGradeFilter[] = ['all', 'enrichment', 7, 8, 9];
+
+export const DEFAULT_TEXTBOOK_SESSION: TextbookSessionState = {
+  view: 'library', grade: 'all', bookId: 'all', chapterNo: 'all', lesson: 'all',
+  section: 'all', itemId: null, workspaceOpen: false, scrollTop: 0, activityProgress: {}
+};
+
+export function hydrateTextbookSession(raw: unknown): TextbookSessionState {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Partial<TextbookSessionState>;
+  const view = data.view === 'lesson' || data.view === 'dashboard' || data.view === 'library' ? data.view : 'library';
+  const section = data.section === 'all' || LESSON_SECTION_IDS.includes(data.section as never) ? data.section : 'all';
+  const progress: Record<string, number[]> = {};
+  if (data.activityProgress && typeof data.activityProgress === 'object') {
+    for (const [key, value] of Object.entries(data.activityProgress)) {
+      if (Array.isArray(value)) progress[key] = value.filter((n) => typeof n === 'number' && Number.isFinite(n));
+    }
+  }
+  return {
+    view,
+    grade: GRADE_FILTERS.includes(data.grade as TBGradeFilter) ? (data.grade as TBGradeFilter) : 'all',
+    bookId: typeof data.bookId === 'string' && data.bookId ? data.bookId : 'all',
+    chapterNo: typeof data.chapterNo === 'number' && Number.isFinite(data.chapterNo) ? data.chapterNo : 'all',
+    lesson: typeof data.lesson === 'string' && data.lesson ? data.lesson : 'all',
+    section: section as TextbookSessionState['section'],
+    itemId: typeof data.itemId === 'string' ? data.itemId : null,
+    workspaceOpen: Boolean(data.workspaceOpen),
+    scrollTop: typeof data.scrollTop === 'number' && data.scrollTop >= 0 ? data.scrollTop : 0,
+    activityProgress: progress
+  };
+}
 
 export function uid(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
@@ -21,6 +55,7 @@ export const DEFAULT_WORKSHEET: Worksheet = {
 export function createDefaultState(): AppState {
   return {
     version: 1,
+    textbook: { ...DEFAULT_TEXTBOOK_SESSION, activityProgress: {} },
     board: createBoardState(),
     expressions: {
       mode: 'math',
@@ -47,7 +82,9 @@ export function createDefaultState(): AppState {
       transform: 'none',
       transformParams: { ...DEFAULT_TRANSFORM_PARAMS },
       showMidpoints: false,
-      showBisector: false
+      showBisector: false,
+      view: { ...DEFAULT_GEO_VIEW },
+      gridStep: 'auto'
     },
     graph: {
       functions: [
@@ -100,6 +137,7 @@ export function hydrateState(raw: unknown): AppState {
   const data = raw as Partial<AppState>;
   return {
     version: 1,
+    textbook: hydrateTextbookSession(data.textbook),
     board: hydrateBoard(data.board),
     expressions: { ...base.expressions, ...(data.expressions ?? {}) },
     algebra: { ...base.algebra, ...(data.algebra ?? {}) },
@@ -107,7 +145,9 @@ export function hydrateState(raw: unknown): AppState {
       ...base.geometry, ...(data.geometry ?? {}),
       triangle: { ...base.geometry.triangle, ...(data.geometry?.triangle ?? {}) },
       circle: { ...base.geometry.circle, ...(data.geometry?.circle ?? {}) },
-      transformParams: { ...DEFAULT_TRANSFORM_PARAMS, ...(data.geometry?.transformParams ?? {}) }
+      transformParams: { ...DEFAULT_TRANSFORM_PARAMS, ...(data.geometry?.transformParams ?? {}) },
+      view: clampGeoView(data.geometry?.view ? { ...DEFAULT_GEO_VIEW, ...data.geometry.view } : { ...DEFAULT_GEO_VIEW }),
+      gridStep: typeof data.geometry?.gridStep === 'number' && data.geometry.gridStep > 0 ? data.geometry.gridStep : 'auto'
     },
     graph: {
       ...base.graph, ...(data.graph ?? {}),

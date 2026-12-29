@@ -3,6 +3,10 @@ import {
   ALL_ITEMS, TEXTBOOKS, BOOKS_BY_ID, SCENE_ITEMS, filterItems, computeDashboard, computeBookStats, TYPE_LABELS, ORIGIN_LABELS
 } from '../data/textbook';
 import { SCENES, SCENE_KIND_LABELS, resolveScene } from '../features/textbook/scenes';
+import {
+  LESSON_SECTIONS, LESSON_SECTION_IDS, allLessonOutline, bookLessonOutline, lessonItems, lessonPages,
+  lessonSections, sectionOf, stepIndex
+} from '../data/textbook/lesson';
 
 describe('textbook dataset integrity', () => {
   it('uses unique ids', () => {
@@ -146,5 +150,61 @@ describe('textbook dataset integrity', () => {
     const stats = computeBookStats(BOOKS_BY_ID.C705);
     expect(stats.items).toBe(ALL_ITEMS.filter((i) => i.book === 'C705').length);
     expect(stats.readPercent).toBeCloseTo(Math.round((133 / 135) * 1000) / 10, 5);
+  });
+});
+
+describe('lesson teaching order and outline', () => {
+  it('groups every item of a lesson into one of the five teaching sections', () => {
+    expect(LESSON_SECTIONS).toHaveLength(5);
+    expect(LESSON_SECTION_IDS).toEqual(['concept', 'formula', 'animation', 'activity', 'question']);
+    for (const item of ALL_ITEMS) {
+      expect(LESSON_SECTION_IDS, item.id).toContain(sectionOf(item));
+    }
+  });
+
+  it('lists lessons of every book in textbook order and keeps item counts exact', () => {
+    const outline = allLessonOutline();
+    const totalItems = outline.reduce((sum, entry) => sum + entry.itemCount, 0);
+    expect(totalItems).toBe(ALL_ITEMS.length);
+    for (const book of TEXTBOOKS) {
+      const entries = bookLessonOutline(book.id);
+      const expected = book.chapters.flatMap((c) => c.lessons.map((l) => ({ chapterNo: c.no, lesson: l.title })));
+      expect(entries.map((e) => ({ chapterNo: e.chapterNo, lesson: e.lesson }))).toEqual(expected);
+      for (const entry of entries) {
+        const items = lessonItems(book.id, entry.chapterNo, entry.lesson);
+        expect(items.length, `${book.id} ${entry.lesson}`).toBe(entry.itemCount);
+        expect(entry.sections.reduce((s, x) => s + x.count, 0)).toBe(entry.itemCount);
+      }
+    }
+    // Some lessons really have no authored items; the teaching view must report them honestly.
+    expect(outline.some((e) => e.itemCount === 0)).toBe(true);
+  });
+
+  it('orders items by section and keeps all items when a section filter is used', () => {
+    for (const book of TEXTBOOKS) {
+      for (const chapter of book.chapters) {
+        for (const lesson of chapter.lessons) {
+          const all = lessonItems(book.id, chapter.no, lesson.title);
+          const order = all.map((i) => LESSON_SECTION_IDS.indexOf(sectionOf(i)));
+          const sorted = [...order].sort((a, b) => a - b);
+          expect(order, `${book.id} ${lesson.title}`).toEqual(sorted);
+          const sections = lessonSections(book.id, chapter.no, lesson.title);
+          const filtered = sections.flatMap((s) => s.items);
+          expect(filtered.length).toBe(all.length);
+          for (const id of LESSON_SECTION_IDS) {
+            const only = lessonItems(book.id, chapter.no, lesson.title, id);
+            expect(only.every((i) => sectionOf(i) === id)).toBe(true);
+          }
+          expect(lessonPages(all).every((p) => p > 0)).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('steps through items with clamped indexes', () => {
+    expect(stepIndex(0, -1, 5)).toBe(0);
+    expect(stepIndex(4, 1, 5)).toBe(4);
+    expect(stepIndex(2, 1, 5)).toBe(3);
+    expect(stepIndex(0, 1, 0)).toBe(0);
   });
 });

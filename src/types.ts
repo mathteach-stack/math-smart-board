@@ -1,5 +1,8 @@
 import type { GraphView } from './lib/graphing';
 import type { Point, TransformParams } from './lib/geometry';
+import type { GeoViewport } from './lib/viewport';
+import type { TBGradeFilter } from './data/textbook/types';
+import type { LessonSectionId } from './data/textbook/lesson';
 
 export type { TransformParams };
 
@@ -115,6 +118,25 @@ export interface GeometryState {
   transformParams: TransformParams;
   showMidpoints: boolean;
   showBisector: boolean;
+  /** Saved viewport (centre in world units, pixels per world unit). */
+  view: GeoViewport;
+  /** Grid spacing in world units, or 'auto' for an adaptive grid. */
+  gridStep: number | 'auto';
+}
+
+/** Saved teaching position of the textbook tab (restored with autosave and projects). */
+export interface TextbookSessionState {
+  view: 'library' | 'lesson' | 'dashboard';
+  grade: TBGradeFilter;
+  bookId: string;
+  chapterNo: number | 'all';
+  lesson: string;
+  section: LessonSectionId | 'all';
+  itemId: string | null;
+  workspaceOpen: boolean;
+  scrollTop: number;
+  /** Checked steps of each activity, by item id. */
+  activityProgress: Record<string, number[]>;
 }
 
 export interface GraphFunction {
@@ -222,6 +244,7 @@ export interface AssistantState {
 
 export interface AppState {
   version: 1;
+  textbook: TextbookSessionState;
   board: BoardState;
   expressions: ExpressionsState;
   algebra: AlgebraState;

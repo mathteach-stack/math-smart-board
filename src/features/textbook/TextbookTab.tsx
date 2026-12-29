@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BookMarked, LayoutDashboard, Search, PlusCircle, PlayCircle, Filter, Info, RotateCcw
+  BookMarked, LayoutDashboard, Search, PlusCircle, PlayCircle, Filter, Info, RotateCcw, Presentation
 } from 'lucide-react';
 import { useApp } from '../../context';
 import { MathText } from '../../components/MathText';
@@ -12,6 +12,7 @@ import {
 import { SCENE_KIND_LABELS } from './scenes';
 import { QuestionCard } from './QuestionCard';
 import { ActivityCard } from './ActivityCard';
+import { LessonTeaching } from './LessonTeaching';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -22,8 +23,11 @@ const TYPE_BADGE: Record<TBItem['type'], string> = {
 const PAGE_SIZE = 30;
 
 export function TextbookTab() {
-  const { addBoardTex, addBoardNote, openConceptAnimation } = useApp();
-  const [view, setView] = useState<'library' | 'dashboard'>('library');
+  const { state, update, addBoardTex, addBoardNote, openConceptAnimation } = useApp();
+  const view = state.textbook.view;
+  const setView = (next: 'library' | 'lesson' | 'dashboard') => {
+    update({ textbook: { ...state.textbook, view: next, workspaceOpen: false } });
+  };
 
   const [grade, setGrade] = useState<TBGradeFilter>('all');
   const [bookId, setBookId] = useState<string>('all');
@@ -76,7 +80,7 @@ export function TextbookTab() {
       <div className="page-heading">
         <div>
           <h1>کتاب درسی و کتابخانهٔ محتوا</h1>
-          <p>مفهوم‌ها، فرمول‌ها، پرسش‌های تعاملی، انیمیشن‌های مفهومی و فعالیت‌های شش کتاب ریاضی هفتم، هشتم و نهم — همراه با ارجاع به صفحهٔ کتاب و گزارش پردازش.</p>
+          <p>تدریس گام‌به‌گام درس‌ها به ترتیب کتاب (پایه ← کتاب ← فصل ← درس ← بخش)، میز کار تعاملی هر فعالیت و انیمیشن، و کتابخانهٔ محتوای شش کتاب ریاضی هفتم، هشتم و نهم.</p>
         </div>
         <div className="heading-stats">
           <span><BookMarked size={16} /> {num(TEXTBOOKS.length)} کتاب • {num(dashboard.totals.pages)} صفحه</span>
@@ -86,6 +90,9 @@ export function TextbookTab() {
 
       <div className="tb-toolbar" style={{ marginBottom: '0.9rem' }}>
         <div className="segmented" role="tablist" aria-label="نمای کتاب درسی">
+          <button type="button" role="tab" aria-selected={view === 'lesson'} className={view === 'lesson' ? 'active' : ''} onClick={() => setView('lesson')}>
+            <Presentation size={16} /> تدریس گام‌به‌گام
+          </button>
           <button type="button" role="tab" aria-selected={view === 'library'} className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}>
             <BookMarked size={16} /> کتابخانهٔ محتوا
           </button>
@@ -95,7 +102,9 @@ export function TextbookTab() {
         </div>
       </div>
 
-      {view === 'library' ? (
+      {view === 'lesson' ? (
+        <LessonTeaching />
+      ) : view === 'library' ? (
         <>
           <section className="card" style={{ marginBottom: '0.9rem' }}>
             <div className="tb-filters">
@@ -225,11 +234,16 @@ export function TextbookTab() {
           <section className="card" style={{ marginTop: '1rem' }}>
             <div className="card-title-row"><h2><Info size={18} /> دربارهٔ این کتابخانه</h2></div>
             <p className="tb-item-body">
-              محتوای این بخش <strong>تألیفی و بر پایهٔ شش کتاب درسی رسمی</strong> است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. پرسش‌ها و <strong>فعالیت‌های کتاب‌ها</strong> با هدف، وسایل، مراحل قابل‌تیک‌زدن و نتیجهٔ مورد انتظار نوشته شده‌اند تا در کلاس یا خانه انجام شوند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد تا بتوانی آن را با کتاب اصلی مقابله کنی. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.
+              برای چیدن کتاب‌ها به ترتیب درس‌های کتاب و تدریس بخش‌به‌بخش، نمای <strong>«تدریس گام‌به‌گام»</strong> را باز کن. محتوای این بخش <strong>تألیفی و بر پایهٔ شش کتاب درسی رسمی</strong> است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. پرسش‌ها و <strong>فعالیت‌های کتاب‌ها</strong> با هدف، وسایل، مراحل قابل‌تیک‌زدن و نتیجهٔ مورد انتظار نوشته شده‌اند تا در کلاس یا خانه انجام شوند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد تا بتوانی آن را با کتاب اصلی مقابله کنی. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.
             </p>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setView('dashboard')}>
-              <LayoutDashboard size={15} /> رفتن به گزارش پردازش
-            </button>
+            <div className="btn-row">
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setView('lesson')}>
+                <Presentation size={15} /> رفتن به تدریس گام‌به‌گام
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setView('dashboard')}>
+                <LayoutDashboard size={15} /> رفتن به گزارش پردازش
+              </button>
+            </div>
           </section>
         </>
       ) : (

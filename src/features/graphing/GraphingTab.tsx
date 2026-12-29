@@ -13,6 +13,7 @@ import {
 import { variablesInNode } from '../../lib/algebra';
 import { mathErrorMessage, parseMath } from '../../lib/coreMath';
 import { uid } from '../../lib/defaults';
+import { NumberSlider } from '../../components/NumberSlider';
 
 const W = 820;
 const H = 540;
@@ -413,15 +414,20 @@ export function GraphingTab() {
             <div className="card-title-row"><h2><SlidersHorizontal size={18} /> ضریب‌های پویا</h2></div>
             <p className="hint-text">در عبارت تابع می‌توانی از a، b و c استفاده کنی؛ مثلاً <span dir="ltr">a*x^2 + b*x + c</span>. با تغییر لغزنده‌ها نمودار همان لحظه تغییر می‌کند.</p>
             {(['a', 'b', 'c'] as const).map((key) => (
-              <label key={key} className="slider-row">
-                <span className="slider-key" dir="ltr">{key}</span>
-                <input
-                  type="range" min={-5} max={5} step={0.1} value={graph.sliders[key]}
-                  onChange={(e) => setSlider(key, Number(e.target.value))}
-                  aria-label={`ضریب ${key}`}
-                />
-                <output dir="ltr">{F(graph.sliders[key], 1)}</output>
-              </label>
+              <NumberSlider
+                key={key}
+                label={`ضریب ${key}`}
+                value={graph.sliders[key]}
+                min={-10}
+                max={10}
+                step={0.1}
+                digits={2}
+                resetValue={key === 'a' ? 1 : 0}
+                persian={persian}
+                compact
+                hint={`ضریب ${key} می‌تواند منفی، صفر یا مثبت باشد. بازهٔ لغزنده ۱۰− تا ۱۰+ است و می‌توانی مقدار اعشاری را مستقیم هم بنویسی.`}
+                onChange={(value) => setSlider(key, value)}
+              />
             ))}
             <div className="btn-row">
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setAnimating((v) => !v)}>

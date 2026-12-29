@@ -1,26 +1,37 @@
-import { useState } from 'react';
-import { CheckCircle2, Lightbulb, PlusCircle } from 'lucide-react';
+import { useMemo } from 'react';
+import { CheckCircle2, Lightbulb, PlusCircle, RotateCcw } from 'lucide-react';
 import type { TBItem } from '../../data/textbook';
 import { toPersianDigits } from '../../lib/digits';
 import { useApp } from '../../context';
 
 /**
  * Card for a book activity (type === 'activity'): goal, materials, checkable steps and
- * the expected result. Progress is kept in the page for the current visit only.
+ * the expected result. Checked steps are saved in the session state, so they survive
+ * opening the workspace, switching items, autosave and saving a project.
  */
 export function ActivityCard({ item }: { item: TBItem }) {
-  const { addBoardNote } = useApp();
-  const [done, setDone] = useState<Set<number>>(new Set());
+  const { state, update, addBoardNote } = useApp();
   const steps = item.solution ?? [];
+  const done = useMemo(() => new Set(state.textbook.activityProgress[item.id] ?? []), [state.textbook.activityProgress, item.id]);
   const allDone = steps.length > 0 && done.size === steps.length;
 
-  const toggle = (index: number) => {
-    setDone((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index); else next.add(index);
-      return next;
+  const save = (next: Set<number>) => {
+    const list = [...next].filter((n) => n >= 0 && n < steps.length).sort((a, b) => a - b);
+    update({
+      textbook: {
+        ...state.textbook,
+        activityProgress: { ...state.textbook.activityProgress, [item.id]: list }
+      }
     });
   };
+
+  const toggle = (index: number) => {
+    const next = new Set(done);
+    if (next.has(index)) next.delete(index); else next.add(index);
+    save(next);
+  };
+
+  const reset = () => save(new Set());
 
   const addToBoard = () => {
     const lines = [
@@ -70,6 +81,11 @@ export function ActivityCard({ item }: { item: TBItem }) {
         <button type="button" className="btn btn-soft btn-sm" onClick={addToBoard}>
           <PlusCircle size={15} /> افزودن فعالیت به تخته
         </button>
+        {done.size > 0 && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={reset}>
+            <RotateCcw size={14} /> پاک کردن تیک‌ها
+          </button>
+        )}
       </div>
     </div>
   );

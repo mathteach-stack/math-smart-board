@@ -1,19 +1,26 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Triangle, Circle as CircleIcon, Workflow, CornerDownLeft, Grid3X3, Magnet, Play, Pause,
-  RotateCcw, Shapes, Activity, Info, Eye
+  RotateCcw, Shapes, Activity, Info, Eye, ZoomIn, ZoomOut, Scan
 } from 'lucide-react';
 import { useApp } from '../../context';
 import type { GeometryShape, GeometryState, TransformKind, TransformParams } from '../../types';
 import type { Point } from '../../lib/geometry';
 import {
   angleDeg, distance, distancePointToLine, isRigidTransform, lineIntersection, midpoint, perpendicularFoot, polygonSignedArea,
-  snapPoint, transformPartial, triangleArea, triangleFromPoints, trianglePerimeter
+  snapPoint, transformPartial, triangleArea, triangleFromPoints, trianglePerimeter, DEFAULT_TRANSFORM_PARAMS
 } from '../../lib/geometry';
+import {
+  createGeoMapper, zoomGeoViewAt, panGeoView, fitGeoView, niceGridStep, gridValues, gridLabelEvery, stepDecimals,
+  DEFAULT_GEO_VIEW, clampGeoView, type GeoViewport, type ScreenSize
+} from '../../lib/viewport';
 import { MathText } from '../../components/MathText';
+import { NumberSlider } from '../../components/NumberSlider';
+import { InfoTip } from '../../components/InfoTip';
 
-const VIEW = { xMin: -2, xMax: 12, yMin: -2, yMax: 9, scale: 50, left: 30, top: 5, width: 760, height: 560 };
 const SNAP_STEP = 0.5;
+/** Safety limit only: the viewport (not the data) decides what is visible. */
+const WORLD_LIMIT = 100000;
 
 type DragKind = 'A' | 'B' | 'C' | 'O' | 'P';
 
@@ -39,16 +46,11 @@ const TRANSFORMS: { id: TransformKind; label: string }[] = [
   { id: 'scale', label: 'بزرگ‌نمایی / کوچک‌نمایی (نسبت تشابه)' }
 ];
 
-function toPx(p: Point) {
-  return { x: VIEW.left + (p.x - VIEW.xMin) * VIEW.scale, y: VIEW.top + (VIEW.yMax - p.y) * VIEW.scale };
-}
-
-function fromPx(px: number, py: number): Point {
-  return { x: VIEW.xMin + (px - VIEW.left) / VIEW.scale, y: VIEW.yMax - (py - VIEW.top) / VIEW.scale };
-}
-
 function clampWorld(p: Point): Point {
-  return { x: Math.max(VIEW.xMin + 0.2, Math.min(VIEW.xMax - 0.2, p.x)), y: Math.max(VIEW.yMin + 0.2, Math.min(VIEW.yMax - 0.2, p.y)) };
+  return {
+    x: Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, p.x)),
+    y: Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, p.y))
+  };
 }
 
 function numStr(v: number, digits = 2): string {
@@ -84,39 +86,31 @@ function slidersFor(kind: TransformKind): ParamSlider[] {
   switch (kind) {
     case 'rotateAny':
       return [
-        { key: 'angle', label: 'زاویه دوران (درجه)', min: -180, max: 180, step: 5 },
-        { key: 'cx', label: 'طول مرکز دوران x', min: 0, max: 10, step: 0.5 },
-        { key: 'cy', label: 'عرض مرکز دوران y', min: 0, max: 8, step: 0.5 }
+        { key: 'angle', label: 'زاویه دوران (درجه)', min: -360, max: 360, step: 5 },
+        { key: 'cx', label: 'طول مرکز دوران x', min: -20, max: 20, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز دوران y', min: -20, max: 20, step: 0.5 }
       ];
     case 'central':
       return [
-        { key: 'cx', label: 'طول مرکز تقارن x', min: 0, max: 10, step: 0.5 },
-        { key: 'cy', label: 'عرض مرکز تقارن y', min: 0, max: 8, step: 0.5 }
+        { key: 'cx', label: 'طول مرکز تقارن x', min: -20, max: 20, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز تقارن y', min: -20, max: 20, step: 0.5 }
       ];
     case 'reflectAxis':
-      return [{ key: 'axis', label: 'محل محور تقارن (خط x = k)', min: -1, max: 11, step: 0.5 }];
+      return [{ key: 'axis', label: 'محل محور تقارن (خط x = k)', min: -20, max: 20, step: 0.5 }];
     case 'translateVec':
       return [
-        { key: 'dx', label: 'مولفه افقی بردار انتقال dx', min: -6, max: 6, step: 0.5 },
-        { key: 'dy', label: 'مولفه عمودی بردار انتقال dy', min: -6, max: 6, step: 0.5 }
+        { key: 'dx', label: 'مولفه افقی بردار انتقال dx', min: -20, max: 20, step: 0.5 },
+        { key: 'dy', label: 'مولفه عمودی بردار انتقال dy', min: -20, max: 20, step: 0.5 }
       ];
     case 'scale':
       return [
-        { key: 'scale', label: 'نسبت بزرگ‌نمایی k', min: 0.25, max: 3, step: 0.05 },
-        { key: 'cx', label: 'طول مرکز بزرگ‌نمایی x', min: 0, max: 10, step: 0.5 },
-        { key: 'cy', label: 'عرض مرکز بزرگ‌نمایی y', min: 0, max: 8, step: 0.5 }
+        { key: 'scale', label: 'نسبت بزرگ‌نمایی k', min: 0.1, max: 5, step: 0.05 },
+        { key: 'cx', label: 'طول مرکز بزرگ‌نمایی x', min: -20, max: 20, step: 0.5 },
+        { key: 'cy', label: 'عرض مرکز بزرگ‌نمایی y', min: -20, max: 20, step: 0.5 }
       ];
     default:
       return [];
   }
-}
-
-function extendToPx(p: Point, dx: number, dy: number): [Point, Point] {
-  const m = Math.hypot(dx, dy) || 1;
-  const ux = dx / m;
-  const uy = dy / m;
-  const far = 40;
-  return [toPx({ x: p.x - ux * far, y: p.y - uy * far }), toPx({ x: p.x + ux * far, y: p.y + uy * far })];
 }
 
 function unitPx(from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -144,6 +138,47 @@ export function GeometryTab() {
   const setGeo = (patch: Partial<GeometryState>) => update({ geometry: { ...geo, ...patch } });
   const { A, B, C } = geo.triangle;
   const { O, P } = geo.circle;
+
+  // ---------- responsive viewport (world coordinates <-> screen pixels) ----------
+  const view = useMemo(() => clampGeoView(geo.view), [geo.view]);
+  const [size, setSize] = useState<ScreenSize>({ width: 760, height: 520 });
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef<{ sx: number; sy: number; view: GeoViewport } | null>(null);
+  const [panning, setPanning] = useState(false);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const apply = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.max(240, Math.round(rect.width));
+      const height = Math.max(260, Math.round(rect.height));
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', apply);
+      return () => window.removeEventListener('resize', apply);
+    }
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const mapper = useMemo(() => createGeoMapper(view, size.width, size.height), [view, size]);
+  const toPx = (p: Point) => mapper.toPx(p);
+  const fromPx = (px: number, py: number) => mapper.fromPx(px, py);
+  const setView = (next: GeoViewport) => setGeo({ view: clampGeoView(next) });
+  const zoomBy = (factor: number, anchor?: { px: number; py: number }) => setView(zoomGeoViewAt(view, size, factor, anchor));
+
+  /** Extend a line through p in direction (dx, dy) to beyond the visible canvas (screen pixels). */
+  const extendToPx = (p: Point, dx: number, dy: number): [Point, Point] => {
+    const m = Math.hypot(dx, dy) || 1;
+    const ux = dx / m;
+    const uy = dy / m;
+    const far = Math.max(30, (size.width + size.height) / mapper.scale);
+    return [toPx({ x: p.x - ux * far, y: p.y - uy * far }), toPx({ x: p.x + ux * far, y: p.y + uy * far })];
+  };
 
   const tri = useMemo(() => triangleFromPoints(A, B, C), [A, B, C]);
   const degenerate = Math.abs(polygonSignedArea([A, B, C])) < 0.02;
@@ -179,12 +214,25 @@ export function GeometryTab() {
     }
   };
 
+  const onSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (dragRef.current) return;
+    // Starting on empty canvas or on a figure: drag pans the view. Points stop propagation.
+    panRef.current = { sx: e.clientX, sy: e.clientY, view };
+    setPanning(true);
+    try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+  };
+
   const onSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const pan = panRef.current;
+    if (pan) {
+      setView(panGeoView(pan.view, e.clientX - pan.sx, e.clientY - pan.sy));
+      return;
+    }
     const kind = dragRef.current;
     if (!kind) return;
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const raw = fromPx(((e.clientX - rect.left) / rect.width) * VIEW.width, ((e.clientY - rect.top) / rect.height) * VIEW.height);
+    const raw = fromPx(((e.clientX - rect.left) / rect.width) * size.width, ((e.clientY - rect.top) / rect.height) * size.height);
 
     if (geo.shape === 'circle' && (kind === 'O' || kind === 'P')) {
       const current = state.geometry.circle;
@@ -195,25 +243,13 @@ export function GeometryTab() {
         let dy = raw.y - current.O.y;
         let m = Math.hypot(dx, dy);
         if (m < 0.05) { dx = current.P.x - current.O.x; dy = current.P.y - current.O.y; m = radius; }
-        const nextP = { x: current.O.x + (dx / m) * radius, y: current.O.y + (dy / m) * radius };
+        const nextP = clampWorld({ x: current.O.x + (dx / m) * radius, y: current.O.y + (dy / m) * radius });
         setGeo({ circle: { ...current, P: nextP } });
       } else {
         // Moving the center translates the whole circle, so the radius constraint is preserved.
         const delta = { x: raw.x - current.O.x, y: raw.y - current.O.y };
-        let nextO = { x: current.O.x + delta.x, y: current.O.y + delta.y };
-        let nextP = { x: current.P.x + delta.x, y: current.P.y + delta.y };
-        const minX = Math.min(nextO.x, nextP.x);
-        const maxX = Math.max(nextO.x, nextP.x);
-        const minY = Math.min(nextO.y, nextP.y);
-        const maxY = Math.max(nextO.y, nextP.y);
-        let shiftX = 0;
-        let shiftY = 0;
-        if (minX < VIEW.xMin + 0.2) shiftX = VIEW.xMin + 0.2 - minX;
-        if (maxX > VIEW.xMax - 0.2) shiftX = VIEW.xMax - 0.2 - maxX;
-        if (minY < VIEW.yMin + 0.2) shiftY = VIEW.yMin + 0.2 - minY;
-        if (maxY > VIEW.yMax - 0.2) shiftY = VIEW.yMax - 0.2 - maxY;
-        nextO = { x: nextO.x + shiftX, y: nextO.y + shiftY };
-        nextP = { x: nextP.x + shiftX, y: nextP.y + shiftY };
+        const nextO = clampWorld({ x: current.O.x + delta.x, y: current.O.y + delta.y });
+        const nextP = clampWorld({ x: current.P.x + delta.x, y: current.P.y + delta.y });
         setGeo({ circle: { O: nextO, P: nextP } });
       }
       return;
@@ -227,49 +263,38 @@ export function GeometryTab() {
 
   const endDrag = (e: ReactPointerEvent<SVGSVGElement>) => {
     dragRef.current = null;
+    panRef.current = null;
     setDragging(null);
+    setPanning(false);
     try { svgRef.current?.releasePointerCapture(e.pointerId); } catch { /* optional */ }
   };
 
+  const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    // Plain wheel keeps scrolling the page; Ctrl/Cmd + wheel (or pinch on a trackpad) zooms the canvas.
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const anchor = { px: ((e.clientX - rect.left) / rect.width) * size.width, py: ((e.clientY - rect.top) / rect.height) * size.height };
+    zoomBy(e.deltaY > 0 ? 0.9 : 1.1, anchor);
+  };
+
   const changeRadius = (value: number) => {
-    const radius = Math.max(0.2, distance(O, P));
+    const safe = Math.max(0.05, Math.min(500, value));
     const dx = P.x - O.x;
     const dy = P.y - O.y;
     const m = Math.hypot(dx, dy) || 1;
-    let nextP = { x: O.x + (dx / m) * value, y: O.y + (dy / m) * value };
-    // Keep the circle inside the visible board by shifting the center if needed.
-    const nx = O.x + (dx / m) * value;
-    const ny = O.y + (dy / m) * value;
-    let shiftX = 0;
-    let shiftY = 0;
-    if (Math.min(O.x, nx) < VIEW.xMin + 0.2) shiftX = VIEW.xMin + 0.2 - Math.min(O.x, nx);
-    if (Math.max(O.x, nx) > VIEW.xMax - 0.2) shiftX = VIEW.xMax - 0.2 - Math.max(O.x, nx);
-    if (Math.min(O.y, ny) < VIEW.yMin + 0.2) shiftY = VIEW.yMin + 0.2 - Math.min(O.y, ny);
-    if (Math.max(O.y, ny) > VIEW.yMax - 0.2) shiftY = VIEW.yMax - 0.2 - Math.max(O.y, ny);
-    const nextO = { x: O.x + shiftX, y: O.y + shiftY };
-    nextP = { x: nextP.x + shiftX, y: nextP.y + shiftY };
-    setGeo({ circle: { O: nextO, P: nextP } });
+    const nextP = clampWorld({ x: O.x + (dx / m) * safe, y: O.y + (dy / m) * safe });
+    setGeo({ circle: { O, P: nextP } });
   };
 
   // ---------- derived drawing data ----------
-  const gridLines = useMemo(() => {
-    const lines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
-    for (let x = VIEW.xMin; x <= VIEW.xMax; x++) {
-      const a = toPx({ x, y: VIEW.yMin });
-      const b = toPx({ x, y: VIEW.yMax });
-      lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, major: x === 0 });
-    }
-    for (let y = VIEW.yMin; y <= VIEW.yMax; y++) {
-      const a = toPx({ x: VIEW.xMin, y });
-      const b = toPx({ x: VIEW.xMax, y });
-      lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, major: y === 0 });
-    }
-    return lines;
-  }, []);
-
-  const axisX = toPx({ x: 0, y: 0 });
-  const xTicks = Array.from({ length: VIEW.xMax - VIEW.xMin + 1 }, (_, i) => VIEW.xMin + i).filter((v) => v !== 0 && v % 2 === 0);
-  const yTicks = Array.from({ length: VIEW.yMax - VIEW.yMin + 1 }, (_, i) => VIEW.yMin + i).filter((v) => v !== 0 && v % 2 === 0);
+  const world = mapper.worldBounds();
+  const gridStep = geo.gridStep === 'auto' ? niceGridStep(mapper.scale, 44) : geo.gridStep;
+  const gridXs = useMemo(() => gridValues(world.xMin, world.xMax, gridStep), [world.xMin, world.xMax, gridStep]);
+  const gridYs = useMemo(() => gridValues(world.yMin, world.yMax, gridStep), [world.yMin, world.yMax, gridStep]);
+  const gridDecimals = stepDecimals(gridStep);
+  const labelEvery = gridLabelEvery(gridStep, mapper.scale, 36);
 
   const px = { A: toPx(A), B: toPx(B), C: toPx(C), O: toPx(O), P: toPx(P) };
 
@@ -383,21 +408,48 @@ export function GeometryTab() {
   const baseDir = { x: B.x - A.x, y: B.y - A.y };
   const perpDir = { x: -(B.y - A.y), y: B.x - A.x };
 
-  const renderGrid = () => geo.showGrid && (
-    <g className="geo-grid" aria-hidden="true">
-      {gridLines.map((line, i) => (
-        <line key={i} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} className={line.major ? 'geo-axis-line' : 'geo-grid-line'} />
-      ))}
-      {xTicks.map((x) => (
-        <text key={`x${x}`} x={toPx({ x, y: 0 }).x} y={toPx({ x, y: 0 }).y + 20} textAnchor="middle" className="geo-tick">{F(x, 0)}</text>
-      ))}
-      {yTicks.map((y) => (
-        <text key={`y${y}`} x={toPx({ x: 0, y }).x - 9} y={toPx({ x: 0, y }).y + 4} textAnchor="end" className="geo-tick">{F(y, 0)}</text>
-      ))}
-      <text x={toPx({ x: VIEW.xMax, y: 0 }).x - 18} y={toPx({ x: VIEW.xMax, y: 0 }).y - 10} className="geo-axis-name" style={{ direction: 'ltr' }}>x</text>
-      <text x={toPx({ x: 0, y: VIEW.yMax }).x + 12} y={toPx({ x: 0, y: VIEW.yMax }).y + 18} className="geo-axis-name" style={{ direction: 'ltr' }}>y</text>
-    </g>
-  );
+  const fitAll = () => {
+    const points: Point[] = [];
+    if (geo.shape === 'circle') {
+      const r = Math.max(0.05, distance(O, P));
+      points.push(O, P, { x: O.x - r, y: O.y - r }, { x: O.x + r, y: O.y + r });
+    } else {
+      points.push(A, B, C);
+      if (ghostFinal) points.push(...ghostFinal);
+    }
+    setView(fitGeoView(points, size, 64));
+  };
+
+  const renderGrid = () => {
+    if (!geo.showGrid) return null;
+    const axisY = toPx({ x: 0, y: 0 }).y;
+    const axisX = toPx({ x: 0, y: 0 }).x;
+    const labelY = Math.min(size.height - 8, Math.max(16, axisY + 17));
+    const labelX = Math.min(size.width - 6, Math.max(30, axisX - 8));
+    const isLabelled = (value: number) => Math.round(value / gridStep) % labelEvery === 0;
+    return (
+      <g className="geo-grid" aria-hidden="true" pointerEvents="none">
+        {gridXs.map((x) => {
+          const a = toPx({ x, y: world.yMax });
+          const b = toPx({ x, y: world.yMin });
+          return <line key={`gx${x}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={x === 0 ? 'geo-axis-line' : 'geo-grid-line'} />;
+        })}
+        {gridYs.map((y) => {
+          const a = toPx({ x: world.xMin, y });
+          const b = toPx({ x: world.xMax, y });
+          return <line key={`gy${y}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={y === 0 ? 'geo-axis-line' : 'geo-grid-line'} />;
+        })}
+        {gridXs.filter((x) => x !== 0 && isLabelled(x)).map((x) => (
+          <text key={`tx${x}`} x={toPx({ x, y: 0 }).x} y={labelY} textAnchor="middle" className="geo-tick">{F(x, gridDecimals)}</text>
+        ))}
+        {gridYs.filter((y) => y !== 0 && isLabelled(y)).map((y) => (
+          <text key={`ty${y}`} x={labelX} y={toPx({ x: 0, y }).y + 4} textAnchor="end" className="geo-tick">{F(y, gridDecimals)}</text>
+        ))}
+        <text x={size.width - 16} y={Math.min(size.height - 8, Math.max(18, axisY - 9))} className="geo-axis-name" style={{ direction: 'ltr' }}>x</text>
+        <text x={Math.min(size.width - 14, Math.max(16, axisX + 10))} y={18} className="geo-axis-name" style={{ direction: 'ltr' }}>y</text>
+      </g>
+    );
+  };
 
   const renderTriangle = () => (
     <g>
@@ -461,7 +513,7 @@ export function GeometryTab() {
           ))}
           {Number.isFinite(circum.radius) && (() => {
             const c = toPx(circum.center);
-            return <circle cx={c.x} cy={c.y} r={circum.radius * VIEW.scale} className="geo-circumcircle" />;
+            return <circle cx={c.x} cy={c.y} r={circum.radius * mapper.scale} className="geo-circumcircle" />;
           })()}
           <g transform={`translate(${toPx(circum.center).x} ${toPx(circum.center).y})`} className="geo-circumcenter">
             <circle r={5} /><text y={16} textAnchor="middle">O</text>
@@ -470,8 +522,8 @@ export function GeometryTab() {
       )}
 
       {showAxisLine && (() => {
-        const top = toPx({ x: tp.axis, y: VIEW.yMax });
-        const bottom = toPx({ x: tp.axis, y: VIEW.yMin });
+        const top = toPx({ x: tp.axis, y: world.yMax });
+        const bottom = toPx({ x: tp.axis, y: world.yMin });
         return (
           <g className="geo-mirror-group">
             <line x1={top.x} y1={top.y} x2={bottom.x} y2={bottom.y} className="geo-mirror-line" />
@@ -518,7 +570,7 @@ export function GeometryTab() {
 
   const renderCircle = () => {
     const o = toPx(O);
-    const r = circleRadius * VIEW.scale;
+    const r = circleRadius * mapper.scale;
     const p = toPx(P);
     const tangentDir = { x: -(P.y - O.y), y: P.x - O.x };
     const t1 = toPx({ x: P.x - tangentDir.x, y: P.y - tangentDir.y });
@@ -634,19 +686,43 @@ export function GeometryTab() {
         <section className="card geo-canvas-card">
           <div className="geo-canvas-head">
             <span className="badge badge-primary">{shapeInfo.label}</span>
-            <span className="hint-text">{shapeInfo.hint}</span>
+            <span className="hint-text geo-shape-hint">{shapeInfo.hint}</span>
+            <div className="geo-canvas-tools">
+              <button type="button" className="icon-btn icon-btn-bordered" onClick={() => zoomBy(1.25)} title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی"><ZoomIn size={17} /></button>
+              <button type="button" className="icon-btn icon-btn-bordered" onClick={() => zoomBy(0.8)} title="کوچک‌نمایی" aria-label="کوچک‌نمایی"><ZoomOut size={17} /></button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={fitAll} title="همهٔ شکل‌ها در صفحه جا شوند"><Scan size={15} /> تناسب با شکل</button>
+              <button type="button" className="icon-btn icon-btn-bordered" onClick={() => setView({ ...DEFAULT_GEO_VIEW })} title="نمای پیش‌فرض" aria-label="نمای پیش‌فرض"><RotateCcw size={16} /></button>
+              <select
+                className="geo-grid-select" value={geo.gridStep === 'auto' ? 'auto' : String(geo.gridStep)}
+                onChange={(e) => setGeo({ gridStep: e.target.value === 'auto' ? 'auto' : Number(e.target.value) })}
+                aria-label="فاصلهٔ خطوط شبکه" title="فاصلهٔ خطوط شبکه"
+              >
+                <option value="auto">شبکه خودکار</option>
+                <option value="0.5">شبکه ۰٫۵</option>
+                <option value="1">شبکه ۱</option>
+                <option value="2">شبکه ۲</option>
+                <option value="5">شبکه ۵</option>
+                <option value="10">شبکه ۱۰</option>
+              </select>
+              <InfoTip label="راهنمای جابه‌جایی بوم">
+                برای جابه‌جایی نمای بوم، پس‌زمینه را بکش. با دکمه‌های + و − یا Ctrl + چرخ ماوس بزرگ‌نمایی کن.
+                «تناسب با شکل» همهٔ نقطه‌ها و تصویر تبدیل را در صفحه جا می‌دهد و «نمای پیش‌فرض» به حالت اول برمی‌گردد.
+                مختصات منفی و مثبت هر دو پشتیبانی می‌شوند و شکل هرگز کشیده نمی‌شود.
+              </InfoTip>
+            </div>
           </div>
-          <div className="geo-canvas-wrap">
+          <div className="geo-canvas-wrap geo-responsive" ref={wrapRef}>
             <svg
               ref={svgRef}
-              viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
-              className="geo-svg"
+              viewBox={`0 0 ${size.width} ${size.height}`}
+              className={`geo-svg ${panning ? 'panning' : ''}`}
               onPointerMove={onSvgPointerMove}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              onPointerDown={(e) => { if (e.target === e.currentTarget) { /* background click: no-op */ } }}
+              onPointerDown={onSvgPointerDown}
+              onWheel={onWheel}
               role="application"
-              aria-label="بوم آزمایشگاه هندسه"
+              aria-label="بوم آزمایشگاه هندسه؛ برای جابه‌جایی بکشید و با Ctrl و چرخ ماوس بزرگ‌نمایی کنید"
             >
               {renderGrid()}
               {geo.shape === 'triangle' && renderTriangle()}
@@ -723,14 +799,14 @@ export function GeometryTab() {
                     </label>
 
                     {slidersFor(geo.transform).map((sl) => (
-                      <label key={sl.key} className="slider-row geo-transform-slider">
-                        <span className="slider-label">{sl.label}</span>
-                        <input
-                          type="range" min={sl.min} max={sl.max} step={sl.step} value={tp[sl.key]}
-                          onChange={(e) => setGeo({ transformParams: { ...tp, [sl.key]: Number(e.target.value) } })}
-                        />
-                        <output>{F(tp[sl.key] ?? 0, 2)}</output>
-                      </label>
+                      <NumberSlider
+                        key={sl.key} label={sl.label} value={tp[sl.key] ?? 0}
+                        min={sl.min} max={sl.max} step={sl.step}
+                        digits={sl.key === 'scale' ? 2 : 2}
+                        resetValue={DEFAULT_TRANSFORM_PARAMS[sl.key]}
+                        persian={persian} compact
+                        onChange={(value) => setGeo({ transformParams: { ...tp, [sl.key]: value } })}
+                      />
                     ))}
 
                     <p className="hint-text">
@@ -792,10 +868,10 @@ export function GeometryTab() {
                   <span dir="ltr">O({F(O.x, 1)}, {F(O.y, 1)})</span>
                   <span dir="ltr">P({F(P.x, 1)}, {F(P.y, 1)})</span>
                 </div>
-                <label className="field-label">
-                  <span>تغییر شعاع: {F(circleRadius)} واحد</span>
-                  <input type="range" min={0.5} max={6} step={0.1} value={Math.min(6, Math.max(0.5, circleRadius))} onChange={(e) => changeRadius(Number(e.target.value))} />
-                </label>
+                <NumberSlider
+                  label="تغییر شعاع (واحد)" value={circleRadius} min={0.25} max={20} step={0.05} digits={2}
+                  resetValue={3} persian={persian} compact onChange={changeRadius}
+                />
                 <div className="formula-inline">
                   <MathText tex="C = 2\pi r \\;,\\quad S = \pi r^2" />
                 </div>
@@ -840,15 +916,15 @@ export function GeometryTab() {
           {geo.shape === 'perpendicular' && !perpInfo && (
             <section className="card"><div className="warning-banner"><Info size={17} /><span>نقاط A و B یکی هستند؛ برای ساختن خط، آن‌ها را از هم جدا کن.</span></div></section>
           )}
-          <section className="card tips-card">
-            <div className="card-title-row"><h2><Info size={18} /> راهنمای آزمایش</h2></div>
+          <details className="card tips-card geo-tips">
+            <summary><Info size={17} /> راهنمای آزمایش</summary>
             <ul className="tips-list">
               <li>هر نقطه را با انگشت، ماوس یا قلم بکش؛ محاسبه‌ها همان لحظه تغییر می‌کنند.</li>
               <li>در مثلث، مجموع زاویه‌ها همیشه ۱۸۰ درجه می‌ماند؛ حتی وقتی رأس‌ها را جابه‌جا می‌کنی.</li>
               <li>قطر و محیط و مساحت دایره از شعاع محاسبه می‌شوند؛ عددها گرد شده‌اند.</li>
-              <li>برای پرسش درباره قضیه‌ها، از دستیار هوشمند کمک بگیر.</li>
+              <li>برای جابه‌جایی نمای بوم، پس‌زمینه را بکش؛ با «تناسب با شکل» همهٔ شکل‌ها در صفحه جا می‌شوند.</li>
             </ul>
-          </section>
+          </details>
         </aside>
       </div>
     </div>
