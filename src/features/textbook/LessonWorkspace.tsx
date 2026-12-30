@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight, ChevronRight, ChevronLeft, PlusCircle, Info, BookOpen, ListChecks, Lightbulb, X, Shapes, LineChart
+  ArrowRight, ChevronRight, ChevronLeft, PlusCircle, Info, BookOpen, ListChecks, Lightbulb, X, Shapes, LineChart, PlayCircle, Play
 } from 'lucide-react';
 import type { TBItem } from '../../data/textbook';
 import { BOOKS_BY_ID, ORIGIN_LABELS } from '../../data/textbook';
@@ -14,6 +14,7 @@ import { ActivityCard } from './ActivityCard';
 import { SceneStage } from './SceneStage';
 import { GeometryTab } from '../geometry/GeometryTab';
 import { GraphingTab } from '../graphing/GraphingTab';
+import { useLessonOnBoard } from './useLessonOnBoard';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -33,7 +34,8 @@ interface Props {
  * «بازگشت به تدریس» closes the workspace and restores the exact previous position.
  */
 export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props) {
-  const { addBoardTex, addBoardNote, persian } = useApp();
+  const { addBoardTex, addBoardNote, persian, openConceptAnimation } = useApp();
+  const { busy: pageBusy, send: sendPageToBoard } = useLessonOnBoard();
   const [tool, setTool] = useState<'content' | 'geometry' | 'graph'>('content');
   const index = item ? items.findIndex((i) => i.id === item.id) : -1;
   const prevItem = index > 0 ? items[index - 1] : null;
@@ -66,6 +68,12 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
 
   const section = sectionMeta(sectionOf(item));
   const label = (n: number | string) => (persian ? num(n) : String(n));
+  const relatedAnimation = item.scene ? item : (items.find((i) => i.scene && i.type === 'animation') ?? items.find((i) => i.scene) ?? null);
+  const bookPdfPage = item.pdfPage ?? ((item.printedPage ?? 1) + (book?.offset ?? 0));
+  const showBookPage = () => {
+    if (pageBusy) return;
+    void sendPageToBoard(item.book, bookPdfPage, `${book?.shortTitle ?? item.book} — ${item.title} (صفحهٔ ${label(item.printedPage ?? '—')})`, relatedAnimation?.id);
+  };
 
   return (
     <div
@@ -77,6 +85,14 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
           <button type="button" className="btn btn-primary lesson-return-btn" onClick={onClose}>
             <ArrowRight size={18} /> بازگشت به تدریس
           </button>
+          <button type="button" className="btn btn-soft lesson-page-btn" onClick={showBookPage} disabled={pageBusy} title="عین همین صفحهٔ کتاب روی صفحهٔ اول تخته هوشمند گذاشته می‌شود">
+            <BookOpen size={17} /> {pageBusy ? 'در حال آوردن صفحه…' : 'صفحهٔ کتاب روی تخته'}
+          </button>
+          {relatedAnimation && (
+            <button type="button" className="btn btn-soft lesson-page-btn" onClick={() => openConceptAnimation(relatedAnimation.id)} title="رفتن به انیمیشن یا موشن‌گرافیک مرتبط با این بخش">
+              <Play size={16} /> انیمیشن مرتبط
+            </button>
+          )}
           <div className="lesson-ws-title">
             <span className={`badge ${item.type === 'activity' ? 'badge-neutral' : item.type === 'formula' ? 'badge-warm' : item.type === 'question' ? 'badge-ok' : 'badge-primary'}`}>
               {section.short}
@@ -132,9 +148,16 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
             <span className="tb-item-id">{item.id}</span>
           </div>
 
-          {item.body && <p className="lesson-ws-text">{item.body}</p>}
+          {(item.body || item.diagram) && (
+            <div className="lesson-ws-info">
+              <InfoTip label="توضیحات این مورد">
+                {item.body && <span>{item.body}</span>}
+                {item.diagram && <span>مدل تصویری بازسازی‌شده: {item.diagram}</span>}
+              </InfoTip>
+              <span className="hint-text">توضیحات پنهان است؛ برای دیدن متن روی آیکون i بزن.</span>
+            </div>
+          )}
           {item.tex && <div className="tb-tex lesson-ws-tex"><MathText tex={item.tex} block /></div>}
-          {item.diagram && <p className="tb-diagram">مدل تصویری بازسازی‌شده: {item.diagram}</p>}
 
           {item.type === 'question' && <QuestionCard item={item} />}
           {item.type === 'activity' && <ActivityCard item={item} />}
@@ -168,9 +191,9 @@ export function LessonWorkspace({ item, items, open, onClose, onSelect }: Props)
                 هر مورد فقط ابزارهای مرتبط با خودش را نشان می‌دهد. با «بازگشت به تدریس» یا کلید Esc به همان درس و همان جای قبلی برمی‌گردی.
               </InfoTip>
             </div>
-            <ul className="lesson-ws-tools">
-              {relevant.map((r) => <li key={r}>{r}</li>)}
-            </ul>
+            <InfoTip label="ابزارهای این مورد">
+              {relevant.map((r) => <span key={r}>{r}</span>)}
+            </InfoTip>
             {item.type === 'question' && item.hint && (
               <p className="hint-text"><Lightbulb size={14} /> راهنمای پرسش در کارت پرسش زیر دکمهٔ «راهنما» است.</p>
             )}

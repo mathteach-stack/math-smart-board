@@ -49,6 +49,10 @@ export interface BoardElement {
   pdfPage?: number;
   /** Total number of pages in the uploaded PDF. */
   pdfPages?: number;
+  /** Id of the related concept-animation item; tapping the element opens that animation. */
+  animItemId?: string;
+  /** Label of the textbook page shown by this image (set when a lesson page is placed on the board). */
+  lessonPage?: string;
 }
 
 export type BoardBackground = 'grid' | 'dots' | 'plain' | 'ruled';
@@ -284,6 +288,12 @@ export interface AppContextValue {
   addBoardTex: (tex: string, label?: string) => void;
   /** Add a plain Persian note to the board. */
   addBoardNote: (text: string, label?: string) => void;
+  /** Put a rendered textbook page (with its PDF) on the first board page and open the board. */
+  addBoardLessonPage: (page: {
+    src: string; width: number; height: number;
+    pdfId: string; pdfPage: number; pdfPages: number;
+    animItemId?: string; lessonPage?: string;
+  }) => void;
   animateEquation: (equation: string) => void;
   /** Open the concept animation lab on the given textbook item. */
   openConceptAnimation: (itemId: string) => void;

@@ -17,6 +17,8 @@ import { SCENE_KIND_LABELS } from './scenes';
 import { QuestionCard } from './QuestionCard';
 import { ActivityCard } from './ActivityCard';
 import { LessonTeaching } from './LessonTeaching';
+import { InfoTip } from '../../components/InfoTip';
+import { useLessonOnBoard } from './useLessonOnBoard';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -28,6 +30,7 @@ const PAGE_SIZE = 30;
 
 export function TextbookTab() {
   const { state, update, addBoardTex, addBoardNote, openConceptAnimation, notify } = useApp();
+  const { busy: pageBusy, send: sendPageToBoard } = useLessonOnBoard();
   const view = state.textbook.view;
   const setView = (next: 'library' | 'lesson' | 'dashboard') => {
     update({ textbook: { ...state.textbook, view: next, workspaceOpen: false } });
@@ -222,12 +225,15 @@ export function TextbookTab() {
           {selectedBook && (
             <section className="card tb-pdf-card" style={{ marginBottom: '0.9rem' }}>
               <div className="card-title-row">
-                <h2><FileText size={18} /> PDF کتاب: {selectedBook.shortTitle} ({selectedBook.code})</h2>
+                <h2>
+                  <FileText size={18} /> PDF کتاب: {selectedBook.shortTitle} ({selectedBook.code})
+                  <InfoTip label="دربارهٔ PDF کتاب">
+                    <span>صفحه‌های این کتاب با شمارهٔ چاپی و شمارهٔ PDF در همهٔ موردها آمده است. فایل اصلی PDF همراه نسخه است تا بتوانی هر درس را با کتاب مقابله کنی.</span>
+                    <span>دکمهٔ «صفحهٔ کتاب روی تخته» عین همان صفحه را روی صفحهٔ اول تخته هوشمند می‌گذارد.</span>
+                  </InfoTip>
+                </h2>
                 <span className="badge badge-neutral">{num(selectedBook.pdfPages)} صفحه</span>
               </div>
-              <p className="tb-item-body">
-                صفحه‌های این کتاب با شمارهٔ چاپی و شمارهٔ PDF در همهٔ موردها آمده است. فایل اصلی PDF همراه نسخه است تا بتوانی هر درس را با کتاب مقابله کنی.
-              </p>
               {pdfActions(selectedBook.id)}
               {pdfNote && <div className="info-banner" style={{ marginTop: '0.5rem' }}><Info size={16} /><span>{pdfNote}</span></div>}
             </section>
@@ -243,6 +249,12 @@ export function TextbookTab() {
                     <div className="tb-item-title">
                       <span className={`badge ${TYPE_BADGE[item.type]}`}>{TYPE_LABELS[item.type]}</span>
                       <h3>{item.title}</h3>
+                      {(item.body || item.diagram) && (
+                        <InfoTip label="توضیحات">
+                          {item.body && <span>{item.body}</span>}
+                          {item.diagram && <span>مدل تصویری بازسازی‌شده: {item.diagram}</span>}
+                        </InfoTip>
+                      )}
                     </div>
                     <span className="tb-item-id">{item.id}</span>
                   </div>
@@ -253,7 +265,6 @@ export function TextbookTab() {
                     <span className={`badge ${item.origin === 'textbook' ? 'badge-ok' : 'badge-neutral'}`}>{ORIGIN_LABELS[item.origin]}</span>
                     {item.scene && <span className="badge badge-primary">{SCENE_KIND_LABELS[item.scene]}</span>}
                   </div>
-                  {item.body && <p className="tb-item-body">{item.body}</p>}
                   {item.tex && item.type !== 'question' && <div className="tb-tex"><MathText tex={item.tex} block /></div>}
                   {item.type === 'question' ? (
                     <QuestionCard item={item} />
@@ -261,6 +272,18 @@ export function TextbookTab() {
                     <ActivityCard item={item} />
                   ) : (
                     <div className="btn-row tb-item-actions">
+                      {item.pdfPage && (
+                        <button
+                          type="button" className="btn btn-soft btn-sm" disabled={pageBusy}
+                          onClick={() => {
+                            const rel = item.scene ? item : (items.find((i) => i.lesson === item.lesson && i.scene) ?? null);
+                            void sendPageToBoard(item.book, item.pdfPage!, `${BOOKS_BY_ID[item.book]?.shortTitle ?? item.book} — ${item.title} (صفحهٔ ${num(item.printedPage ?? item.pdfPage!)})`, rel?.id);
+                          }}
+                          title="عین صفحهٔ این مورد از کتاب روی صفحهٔ اول تخته هوشمند گذاشته می‌شود"
+                        >
+                          <BookMarked size={15} /> {pageBusy ? 'در حال آوردن صفحه…' : 'صفحهٔ کتاب روی تخته'}
+                        </button>
+                      )}
                       {item.type === 'formula' && item.tex && (
                         <button type="button" className="btn btn-soft btn-sm" onClick={() => addBoardTex(item.tex!, item.title)}>
                           <PlusCircle size={15} /> افزودن فرمول به تخته
@@ -281,7 +304,6 @@ export function TextbookTab() {
                       )}
                     </div>
                   )}
-                  {item.diagram && <p className="tb-diagram">مدل تصویری بازسازی‌شده: {item.diagram}</p>}
                 </article>
               ))}
               {items.length > visible.length && (
@@ -293,10 +315,14 @@ export function TextbookTab() {
           )}
 
           <section className="card" style={{ marginTop: '1rem' }}>
-            <div className="card-title-row"><h2><Info size={18} /> دربارهٔ این کتابخانه</h2></div>
-            <p className="tb-item-body">
-              برای چیدن کتاب‌ها به ترتیب درس‌های کتاب و تدریس بخش‌به‌بخش، نمای <strong>«تدریس گام‌به‌گام»</strong> را باز کن. محتوای این بخش <strong>تألیفی و بر پایهٔ شش کتاب درسی رسمی</strong> است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. پرسش‌ها و <strong>فعالیت‌های کتاب‌ها</strong> با هدف، وسایل، مراحل قابل‌تیک‌زدن و نتیجهٔ مورد انتظار نوشته شده‌اند تا در کلاس یا خانه انجام شوند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد تا بتوانی آن را با کتاب اصلی مقابله کنی. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.
-            </p>
+            <div className="card-title-row">
+              <h2>
+                <Info size={18} /> دربارهٔ این کتابخانه
+                <InfoTip label="دربارهٔ این کتابخانه">
+                  <span>برای چیدن کتاب‌ها به ترتیب درس‌های کتاب و تدریس بخش‌به‌بخش، نمای «تدریس گام‌به‌گام» را باز کن. محتوای این بخش تألیفی و بر پایهٔ شش کتاب درسی رسمی است؛ متن و شکل‌های کتاب عیناً بازتوزیع نشده‌اند. پرسش‌ها و فعالیت‌های کتاب‌ها با هدف، وسایل، مراحل قابل‌تیک‌زدن و نتیجهٔ مورد انتظار نوشته شده‌اند تا در کلاس یا خانه انجام شوند. هر مورد به کد کتاب، فصل، درس و صفحهٔ چاپی و PDF ارجاع دارد. برای دیدن آمار دقیق پردازش هر کتاب، نمای «گزارش پردازش و تکمیل کتاب‌ها» را باز کن.</span>
+                </InfoTip>
+              </h2>
+            </div>
             <div className="btn-row">
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setView('lesson')}>
                 <Presentation size={15} /> رفتن به تدریس گام‌به‌گام

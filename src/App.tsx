@@ -3,7 +3,7 @@ import { CheckCircle2, Info, AlertCircle, X } from 'lucide-react';
 import { AppContext } from './context';
 import type { AppContextValue, AppState, BoardElement, Grade, Project, TabId } from './types';
 import { createDefaultState, hydrateState, makeProject, uid } from './lib/defaults';
-import { activeElements, hasAnyElements, patchActiveElements } from './lib/boardPages';
+import { activeElements, createBoardPage, hasAnyElements, patchActiveElements } from './lib/boardPages';
 import {
   deleteProject as deleteStoredProject, listProjects, loadCurrentState, saveCurrentState, saveProject
 } from './lib/storage';
@@ -229,6 +229,38 @@ export default function App() {
     notify(label ? `${label} روی تخته قرار گرفت.` : 'یادداشت روی تخته قرار گرفت.', 'success');
   }, [notify, update]);
 
+  const addBoardLessonPage = useCallback((page: {
+    src: string; width: number; height: number;
+    pdfId: string; pdfPage: number; pdfPages: number;
+    animItemId?: string; lessonPage?: string;
+  }) => {
+    const current = stateRef.current;
+    const board = current.board;
+    const pages = board.pages.length ? board.pages : [createBoardPage()];
+    const first = pages[0];
+    // Fit the page on the right half of the 5:3 board (1200 × 720) so the teacher can write beside it.
+    const ratio = page.width / Math.max(1, page.height) || 0.707;
+    const maxH = 660;
+    const maxW = 480;
+    let h = maxH;
+    let w = h * ratio;
+    if (w > maxW) { w = maxW; h = w / ratio; }
+    const element: BoardElement = {
+      id: uid('el'), type: 'image', color: '#334155', strokeWidth: 0, visible: true,
+      x: Math.max(20, 1200 - w - 26), y: Math.max(20, (720 - h) / 2), w, h, src: page.src,
+      pdfId: page.pdfId, pdfPage: page.pdfPage, pdfPages: page.pdfPages,
+      ...(page.animItemId ? { animItemId: page.animItemId } : {}),
+      ...(page.lessonPage ? { lessonPage: page.lessonPage } : {})
+    };
+    // Replace the previous textbook page on the first page; keep everything else on it.
+    const kept = (first.elements ?? []).filter((el) => !el.lessonPage);
+    const nextFirst = { ...first, elements: [...kept, element] };
+    update({ board: { ...board, pages: [nextFirst, ...pages.slice(1)], activePageId: first.id } });
+    setActiveTab('board');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('صفحهٔ کتاب روی صفحهٔ اول تخته هوشمند قرار گرفت.', 'success');
+  }, [notify, update]);
+
   const openConceptAnimation = useCallback((itemId: string) => {
     setAnimationItemId(itemId);
     setActiveTab('conceptAnim');
@@ -261,9 +293,10 @@ export default function App() {
     addBoardFormula,
     addBoardTex,
     addBoardNote,
+    addBoardLessonPage,
     animateEquation,
     openConceptAnimation
-  }), [state, update, notify, goToTab, saveProjectAs, projectVersion, addBoardFormula, addBoardTex, addBoardNote, animateEquation, openConceptAnimation]);
+  }), [state, update, notify, goToTab, saveProjectAs, projectVersion, addBoardFormula, addBoardTex, addBoardNote, addBoardLessonPage, animateEquation, openConceptAnimation]);
 
   const renderTab = () => {
     switch (activeTab) {

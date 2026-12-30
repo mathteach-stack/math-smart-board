@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context';
 import { MathText } from '../../components/MathText';
+import { InfoTip } from '../../components/InfoTip';
 import { toPersianDigits } from '../../lib/digits';
 import { BOOKS_BY_ID, SCENE_ITEMS, getItem } from '../../data/textbook';
 import { SCENE_KIND_LABELS, resolveScene, type AnimVisible } from './scenes';
@@ -254,7 +255,12 @@ export function ConceptAnimationLab({ openId, onConsumed }: Props) {
           </section>
 
           <section className="card">
-            <div className="card-title-row"><h2><SlidersHorizontal size={18} /> تنظیمات پخش و پارامترها</h2></div>
+            <div className="card-title-row">            <h2>
+              <SlidersHorizontal size={18} /> تنظیمات پخش و پارامترها
+              <InfoTip label="دربارهٔ این انیمیشن">
+                این انیمیشن‌ها بازسازی تألیفی برای آموزش مفهوم‌اند و از کتاب درسی صفحهٔ {num(item.printedPage ?? '—')} الهام گرفته‌اند. برای دیدن شکل اصلی، به کتاب درسی مراجعه کن و با «صفحهٔ کتاب روی تخته» عین همان صفحه را روی تخته بگذار.
+              </InfoTip>
+            </h2></div>
             <label className="field-label">
               <span>سرعت انیمیشن: {num(speed.toFixed(2))}×</span>
               <input type="range" min={0.5} max={2} step={0.25} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
@@ -298,10 +304,6 @@ export function ConceptAnimationLab({ openId, onConsumed }: Props) {
                 )}
               </div>
             )}
-            <div className="info-banner compact">
-              <Info size={16} />
-              <span>این انیمیشن‌ها بازسازی تألیفی برای آموزش مفهوم‌اند و از کتاب درسی صفحهٔ {num(item.printedPage ?? '—')} الهام گرفته‌اند. برای دیدن شکل اصلی، به کتاب درسی مراجعه کن.</span>
-            </div>
           </section>
 
           <section className="card">

@@ -25,6 +25,7 @@ function wrap(state: AppState, children: ReactNode) {
     addBoardFormula: () => {},
     addBoardTex: () => {},
     addBoardNote: () => {},
+    addBoardLessonPage: () => {},
     animateEquation: () => {},
     openConceptAnimation: () => {}
   };
@@ -64,7 +65,7 @@ describe('shared controls and lesson workspace render without errors', () => {
       <AppContext.Provider value={{
         state: createDefaultState(), update: () => {}, notify: () => {}, persian: true, goToTab: () => {},
         saveProjectAs: async () => {}, projectVersion: 0, addBoardFormula: () => {}, addBoardTex: () => {},
-        addBoardNote: () => {}, animateEquation: () => {}, openConceptAnimation: () => {}
+        addBoardNote: () => {}, addBoardLessonPage: () => {}, animateEquation: () => {}, openConceptAnimation: () => {}
       }}>
         <LessonWorkspace item={activity} items={[activity]} open={false} onClose={() => {}} onSelect={() => {}} />
       </AppContext.Provider>

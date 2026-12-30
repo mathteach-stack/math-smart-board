@@ -14,6 +14,7 @@ import {
   type LessonSectionId
 } from '../../data/textbook/lesson';
 import { LessonWorkspace } from './LessonWorkspace';
+import { useLessonOnBoard } from './useLessonOnBoard';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -35,7 +36,8 @@ const parseGrade = (raw: string): TBGradeFilter => (raw === 'enrichment' ? 'enri
  * section, item, scroll position, board and saved progress.
  */
 export function LessonTeaching() {
-  const { state, update, notify, saveProjectAs } = useApp();
+  const { state, update, notify, saveProjectAs, openConceptAnimation } = useApp();
+  const { busy: pageBusy, send: sendPageToBoard } = useLessonOnBoard();
   const tb = state.textbook;
   const scrollBeforeOpen = useRef<number>(tb.scrollTop || 0);
 
@@ -138,6 +140,14 @@ export function LessonTeaching() {
 
   const openCount = allItems.length;
   const formattedPage = lessonMeta ? num(lessonMeta.printedPage) : '—';
+  // Animation of this item or of the current lesson: linked to the textbook page on the board.
+  const lessonAnimation = allItems.find((i) => i.scene && i.type === 'animation') ?? allItems.find((i) => i.scene) ?? null;
+  const relatedAnimation = currentItem?.scene ? currentItem : lessonAnimation;
+  const bookPdfPage = currentItem ? (currentItem.pdfPage ?? (currentItem.printedPage ?? lessonMeta.printedPage) + book.offset) : 1;
+  const showBookPage = () => {
+    if (!currentItem || pageBusy) return;
+    void sendPageToBoard(book.id, bookPdfPage, `${book.shortTitle} — ${currentItem.title} (صفحهٔ ${num(currentItem.printedPage ?? lessonMeta.printedPage)})`, relatedAnimation?.id);
+  };
 
   return (
     <div className="lesson-teach">
@@ -237,23 +247,42 @@ export function LessonTeaching() {
                       <span className="badge badge-neutral">{TYPE_LABELS[currentItem.type]}</span>
                       <span className="badge badge-neutral">{ORIGIN_LABELS[currentItem.origin]}</span>
                     </div>
-                    <h2>{currentItem.title}</h2>
+                    <h2>
+                      {currentItem.title}
+                      {(currentItem.body || currentItem.diagram || currentItem.hint) && (
+                        <InfoTip label="توضیحات این مورد">
+                          {currentItem.body && <span>{currentItem.body}</span>}
+                          {currentItem.diagram && <span>مدل تصویری بازسازی‌شده: {currentItem.diagram}</span>}
+                          {currentItem.type === 'activity' && currentItem.hint && <span>وسایل و نکته: {currentItem.hint}</span>}
+                          <span>برای پاسخ‌دادن، دیدن انیمیشن، تیک‌زدن مراحل فعالیت یا افزودن به تخته، میز کار تعاملی این مورد را باز کن؛ با «بازگشت به تدریس» به همین جای درس برمی‌گردی.</span>
+                        </InfoTip>
+                      )}
+                    </h2>
                   </div>
-                  <button type="button" className="btn btn-primary lesson-open-btn" onClick={openWorkspace}>
-                    <PlayCircle size={18} /> باز کردن میز کار تعاملی
-                  </button>
+                  <div className="btn-row lesson-now-actions">
+                    <button
+                      type="button" className="btn btn-soft btn-sm"
+                      onClick={showBookPage} disabled={pageBusy}
+                      title="عین همین صفحهٔ کتاب روی صفحهٔ اول تخته هوشمند گذاشته می‌شود تا بر اساس آن تدریس کنی"
+                    >
+                      <BookOpen size={16} /> {pageBusy ? 'در حال آوردن صفحه…' : 'صفحهٔ کتاب روی تخته'}
+                    </button>
+                    {relatedAnimation && (
+                      <button
+                        type="button" className="btn btn-soft btn-sm"
+                        onClick={() => openConceptAnimation(relatedAnimation.id)}
+                        title="رفتن به انیمیشن یا موشن‌گرافیک مرتبط با این بخش"
+                      >
+                        <PlayCircle size={16} /> انیمیشن مرتبط
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-primary lesson-open-btn" onClick={openWorkspace}>
+                      <PlayCircle size={18} /> باز کردن میز کار تعاملی
+                    </button>
+                  </div>
                 </div>
 
-                {currentItem.body && <p className="lesson-now-text">{currentItem.body}</p>}
                 {currentItem.tex && <div className="tb-tex"><MathText tex={currentItem.tex} block /></div>}
-                {currentItem.diagram && <p className="tb-diagram">مدل تصویری بازسازی‌شده: {currentItem.diagram}</p>}
-                {currentItem.type === 'activity' && currentItem.hint && (
-                  <p className="hint-text">وسایل و نکته: {currentItem.hint}</p>
-                )}
-                <p className="hint-text">
-                  برای پاسخ‌دادن، دیدن انیمیشن، تیک‌زدن مراحل فعالیت یا افزودن به تخته، میز کار تعاملی این مورد را باز کن؛
-                  با «بازگشت به تدریس» به همین جای درس برمی‌گردی.
-                </p>
 
                 <div className="lesson-nav-row">
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => moveItem(-1)} disabled={itemIndex <= 0}>
@@ -298,14 +327,18 @@ export function LessonTeaching() {
                 </div>
               </section>
               <section className="card lesson-guide-card">
-                <div className="card-title-row"><h3><Info size={17} /> روش تدریس گام‌به‌گام</h3></div>
-                <ol className="lesson-guide">
-                  <li>کتاب، فصل و درس را انتخاب کن؛ ترتیب درس‌ها همان ترتیب کتاب است.</li>
-                  <li>بخش‌ها را به ترتیب ببین یا روی هر بخش بزن و مستقیم برو.</li>
-                  <li>هر مورد را با «باز کردن میز کار تعاملی» یا زدن روی آن باز کن؛ ابزار مرتبط همان‌جا باز می‌شود.</li>
-                  <li>با «بازگشت به تدریس» به همان درس، همان بخش و همان جای صفحه برگرد؛ تخته و یادداشت‌ها دست‌نخورده می‌مانند.</li>
-                  <li>با «ذخیرهٔ جلسه» این وضعیت را در «پروژه‌های من» نگه دار و بعداً از همان‌جا ادامه بده.</li>
-                </ol>
+                <div className="card-title-row">
+                  <h3>
+                    <Info size={17} /> روش تدریس گام‌به‌گام
+                    <InfoTip label="روش تدریس گام‌به‌گام">
+                      <span>۱) کتاب، فصل و درس را انتخاب کن؛ ترتیب درس‌ها همان ترتیب کتاب است.</span>
+                      <span>۲) بخش‌ها را به ترتیب ببین یا روی هر بخش بزن و مستقیم برو.</span>
+                      <span>۳) «صفحهٔ کتاب روی تخته» عین صفحهٔ همین بخش از کتاب را روی صفحهٔ اول تخته هوشمند می‌گذارد. دکمهٔ «انیمیشن مرتبط» تو را به انیمیشن یا موشن‌گرافیک همان بخش می‌برد؛ روی تخته هم با دوبار زدن روی صفحه یا دکمهٔ پخش بالای آن به انیمیشن می‌روی.</span>
+                      <span>۴) هر مورد را با «باز کردن میز کار تعاملی» باز کن؛ با Esc به همان جای درس برمی‌گردی.</span>
+                      <span>۵) با «ذخیرهٔ جلسه» این وضعیت را در «پروژه‌های من» نگه دار.</span>
+                    </InfoTip>
+                  </h3>
+                </div>
               </section>
             </aside>
           </div>

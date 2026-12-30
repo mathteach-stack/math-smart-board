@@ -1856,3 +1856,39 @@ input[type="color"] { padding: 0; border: 1px solid var(--border); background: n
   .ws-artboard-wrap { width: 100%; max-width: calc((100dvh - 11.5rem) * 5 / 3); margin-inline: auto; }
 }
 @media (min-width: 821px) and (min-height: 541px) { .ws-footer { display: none; } }
+
+/* ==========================================================================
+   تخته هوشمند: انتخاب چندگانه، برش/کپی، متن درجا و کشوی توضیحات
+   ========================================================================== */
+.board-marquee { fill: rgba(99, 102, 241, 0.12); stroke: #4f46e5; stroke-width: 1.6; stroke-dasharray: 7 6; pointer-events: none; }
+.board-text-editor { position: absolute; z-index: 30; background: rgba(255, 255, 255, 0.96); border: 2px solid #4f46e5; border-radius: 0.5rem; padding: 0.1rem 0.35rem; font-weight: 700; font-family: Vazirmatn, Tahoma, sans-serif; line-height: 1.5; outline: none; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18); max-width: 88%; }
+.board-selbar { position: fixed; bottom: 4.8rem; inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 1rem); display: flex; align-items: center; gap: 0.15rem; padding: 0.28rem 0.5rem; background: #fff; border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18); z-index: 60; }
+.board-selbar-count { font-size: 0.74rem; font-weight: 800; color: var(--primary); padding-inline: 0.35rem; white-space: nowrap; }
+.board-selbar .tb-btn { width: 2.35rem; height: 2.35rem; }
+@media (min-width: 821px) and (min-height: 541px) { .board-selbar .tb-btn { width: 2.6rem; height: 2.6rem; } }
+@media (max-width: 820px), (orientation: landscape) and (max-height: 540px) and (max-width: 1024px) { .board-selbar { bottom: 4.1rem; } }
+/* On portrait phones the board keeps the full phone width; on short screens it shrinks to fit the height. */
+@media (max-width: 820px) and (orientation: portrait) {
+  .ws-artboard-wrap { width: 100%; max-width: min(100%, calc((100dvh - 11.5rem) * 5 / 3)); margin-inline: auto; }
+}
+.infotip-pop > span { display: block; }
+.infotip-pop > span + span { margin-top: 0.3rem; }
+.lesson-now-actions { flex-wrap: wrap; justify-content: flex-end; }
+.lesson-now-head h2 .infotip { margin-inline-start: 0.3rem; }
+.tb-item-title .infotip, .card-title-row h2 .infotip { margin-inline-start: 0.25rem; }
+.lesson-ws-info { display: flex; align-items: center; gap: 0.4rem; margin: 0.35rem 0 0.5rem; }
+.lesson-ws-info .infotip-pop { width: min(30rem, 85vw); line-height: 1.95; }
+/* کشوی توضیحات در کنار نمای سه‌بعدی (بسته به‌صورت پیش‌فرض) */
+.three-view-wrap { position: relative; min-width: 0; }
+.three-guide { display: none; position: absolute; inset-block: 0.6rem; inset-inline-end: 0.6rem; width: min(21rem, calc(100% - 1.2rem)); z-index: 20; flex-direction: column; background: #fff; border: 1px solid var(--border); border-radius: 0.9rem; box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22); overflow: hidden; }
+.three-guide.open { display: flex; }
+.three-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--border); font-size: 0.88rem; color: var(--primary); }
+.three-guide-body { padding: 0.6rem 0.75rem 0.8rem; overflow: auto; font-size: 0.82rem; line-height: 1.9; color: var(--ink); }
+.three-guide-body p { margin: 0 0 0.45rem; }
+.three-guide-body p:last-child { margin-bottom: 0; }
+/* ویرایش درجای عبارت ریاضی روی تخته */
+.board-formula-editor-wrap { position: absolute; z-index: 35; display: flex; flex-direction: column; gap: 0.2rem; max-width: 88%; }
+.board-formula-editor { background: rgba(255, 255, 255, 0.97); border: 2px solid #4f46e5; border-radius: 0.55rem; padding: 0.25rem 0.55rem; font-family: ui-monospace, 'Courier New', monospace; font-weight: 600; color: #312e81; outline: none; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2); min-width: min(18rem, 70vw); }
+.board-formula-editor.invalid { border-color: #dc2626; }
+.board-formula-editor-error { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 0.45rem; padding: 0.15rem 0.45rem; font-size: 0.72rem; font-weight: 700; direction: rtl; }
+.board-formula-editor-hint { background: rgba(255, 255, 255, 0.92); color: var(--muted); border-radius: 0.4rem; padding: 0.1rem 0.4rem; font-size: 0.68rem; width: fit-content; direction: rtl; }

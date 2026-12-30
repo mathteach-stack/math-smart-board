@@ -5,12 +5,13 @@ import {
   ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Copy, Layers, Sigma, Check, X, Grid3X3, Eraser as ClearIcon, Plus,
   ZoomIn, ZoomOut, Maximize, Minimize, Scale, Shapes, LineChart, Box, RotateCcw, FlaskConical, Palette, Play,
   Bot, BookOpen, FolderOpen, Settings as SettingsIcon, Pin, PinOff, PenLine, Info, Move,
-  ChevronsRight, ChevronsLeft
+  ChevronsRight, ChevronsLeft, Scissors, ClipboardPaste
 } from 'lucide-react';
+import { cloneForClipboard, elementsInBox, normalizeRect, pasteElements } from '../../lib/boardSelection';
 import { useApp } from '../../context';
 import type { AppState, BoardBackground, BoardElement, BoardPage, GeometryShape, SolidKind, TransformKind, AnimationTemplateId } from '../../types';
 import { uid } from '../../lib/defaults';
-import { expressionToTex, mathErrorMessage } from '../../lib/coreMath';
+import { expressionToTex, mathErrorMessage, renderKatex } from '../../lib/coreMath';
 import { equationToTex, solveEquation, type Solution } from '../../lib/algebra';
 import { distancePointToLine, type Point } from '../../lib/geometry';
 import { MathText } from '../../components/MathText';
@@ -256,7 +257,7 @@ function PagePreview({ page }: { page: BoardPage }) {
 }
 
 export function BoardTab() {
-  const { state, update, notify, projectVersion, goToTab, addBoardFormula, animateEquation, saveProjectAs } = useApp();
+  const { state, update, notify, projectVersion, goToTab, addBoardFormula, animateEquation, saveProjectAs, openConceptAnimation } = useApp();
   const board = state.board;
   const boardRef = useRef(board);
   boardRef.current = board;
@@ -277,7 +278,12 @@ export function BoardTab() {
   const [textValue, setTextValue] = useState('');
   const [formulaInput, setFormulaInput] = useState('(x + 1)^2');
   const [formulaError, setFormulaError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [clipboardCount, setClipboardCount] = useState(0);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [editingFormula, setEditingFormula] = useState<{ id: string; value: string; tex: boolean; error: string | null } | null>(null);
   const [draft, setDraft] = useState<BoardElement | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [historyTick, setHistoryTick] = useState(0);
@@ -323,12 +329,20 @@ export function BoardTab() {
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const drawRef = useRef<{ mode: 'draw' | 'shape'; start: Point; pointerId: number } | null>(null);
   const eraseRef = useRef(false);
-  const dragRef = useRef<{ id: string; start: Point; originalAll: BoardElement[]; original: BoardElement; moved: boolean } | null>(null);
+  const dragRef = useRef<{ ids: string[]; start: Point; originalAll: BoardElement[]; originals: BoardElement[]; moved: boolean } | null>(null);
+  const marqueeRef = useRef<{ start: Point; current: Point; additive: boolean; base: string[] } | null>(null);
+  const clipboardRef = useRef<BoardElement[]>([]);
+  const editingRef = useRef<{ id: string; isNew: boolean } | null>(null);
+  const formulaEditRef = useRef<{ id: string; tex: boolean } | null>(null);
+  const selectedIdsRef = useRef<string[]>([]);
+  selectedIdsRef.current = selectedIds;
   const resizeRef = useRef<{ side: 'left' | 'right'; startX: number; startWidth: number } | null>(null);
   const imageResizeRef = useRef<{ id: string; original: BoardElement; originalAll: BoardElement[]; aspect: number; start: Point; moved: boolean } | null>(null);
   const pdfRenderTokenRef = useRef(0);
 
-  const selected = pageElements.find((el) => el.id === selectedId) ?? null;
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const selected = selectedId ? (pageElements.find((el) => el.id === selectedId) ?? null) : null;
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const openLeft = (cat: LeftCat) => setLayout({ leftOpen: true, leftCat: cat });
   const openRight = (cat: RightCat) => setLayout({ rightOpen: true, rightCat: cat });
@@ -354,8 +368,49 @@ export function BoardTab() {
     futureRef.current.push(elementsRef.current);
     applyElements(previous);
     setHistoryTick((t) => t + 1);
-    setSelectedId((id) => (id && previous.some((el) => el.id === id) ? id : null));
+    setSelectedIds((ids) => ids.filter((id) => previous.some((el) => el.id === id)));
   }, [applyElements]);
+
+  // ---------- multi-selection: copy / cut / paste / delete ----------
+  const setSelection = useCallback((ids: string[]) => {
+    selectedIdsRef.current = ids;
+    setSelectedIds(ids);
+  }, []);
+
+  const deleteSelection = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    if (!ids.length) return;
+    commit(elementsRef.current.filter((el) => !ids.includes(el.id)));
+    setSelection([]);
+  }, [commit, setSelection]);
+
+  const copySelection = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    const picked = elementsRef.current.filter((el) => ids.includes(el.id));
+    if (!picked.length) return;
+    clipboardRef.current = cloneForClipboard(picked);
+    setClipboardCount(clipboardRef.current.length);
+    notify(`${faDigits(picked.length)} شیء کپی شد.`, 'success');
+  }, [notify]);
+
+  const cutSelection = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    const picked = elementsRef.current.filter((el) => ids.includes(el.id));
+    if (!picked.length) return;
+    clipboardRef.current = cloneForClipboard(picked);
+    setClipboardCount(clipboardRef.current.length);
+    commit(elementsRef.current.filter((el) => !ids.includes(el.id)));
+    setSelection([]);
+    notify(`${faDigits(picked.length)} شیء برش خورد.`, 'success');
+  }, [commit, notify, setSelection]);
+
+  const pasteClipboard = useCallback(() => {
+    if (!clipboardRef.current.length) return;
+    const pasted = pasteElements(clipboardRef.current, 30, 30, () => uid('el'));
+    commit([...elementsRef.current, ...pasted]);
+    setSelection(pasted.map((el) => el.id));
+    notify(`${faDigits(pasted.length)} شیء چسبانده شد.`, 'success');
+  }, [commit, notify, setSelection]);
 
   const redo = useCallback(() => {
     const next = futureRef.current.pop();
@@ -371,10 +426,16 @@ export function BoardTab() {
     futureRef.current = [];
     dragRef.current = null;
     drawRef.current = null;
-    setSelectedId(null);
+    marqueeRef.current = null;
+    editingRef.current = null;
+    formulaEditRef.current = null;
+    setEditingFormula(null);
+    setMarquee(null);
+    setEditingTextId(null);
+    setSelection([]);
     setDraft(null);
     setHistoryTick((t) => t + 1);
-  }, [projectVersion]);
+  }, [projectVersion, setSelection]);
 
   // ---------- pages (each page has its own elements) ----------
   const resetTransient = useCallback(() => {
@@ -382,10 +443,16 @@ export function BoardTab() {
     futureRef.current = [];
     dragRef.current = null;
     drawRef.current = null;
-    setSelectedId(null);
+    marqueeRef.current = null;
+    editingRef.current = null;
+    formulaEditRef.current = null;
+    setEditingFormula(null);
+    setMarquee(null);
+    setEditingTextId(null);
+    setSelection([]);
     setDraft(null);
     setHistoryTick((t) => t + 1);
-  }, []);
+  }, [setSelection]);
 
   const moveBoardTo = useCallback((next: typeof board) => {
     boardRef.current = next;
@@ -526,8 +593,11 @@ export function BoardTab() {
       const dy = p.y - drag.start.y;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
       drag.moved = true;
-      const moved = shifted(drag.original, dx, dy);
-      applyElements(elementsRef.current.map((el) => (el.id === drag.id ? moved : el)));
+      const origins = new Map(drag.originals.map((el) => [el.id, el]));
+      applyElements(elementsRef.current.map((el) => {
+        const origin = origins.get(el.id);
+        return origin ? shifted(origin, dx, dy) : el;
+      }));
     };
     const onUp = () => {
       const drag = dragRef.current;
@@ -575,30 +645,36 @@ export function BoardTab() {
       if (mod && (key === '=' || key === '+')) { e.preventDefault(); zoomBy(0.15); return; }
       if (mod && key === '-') { e.preventDefault(); zoomBy(-0.15); return; }
       if (mod && key === '0') { e.preventDefault(); setLayout({ zoom: 1 }); return; }
+      if (mod && key === 'a') { e.preventDefault(); setSelection(elementsRef.current.filter((el) => el.visible !== false).map((el) => el.id)); if (tool !== 'select') chooseTool('select'); return; }
+      if (mod && key === 'c') { e.preventDefault(); copySelection(); return; }
+      if (mod && key === 'x') { e.preventDefault(); cutSelection(); return; }
+      if (mod && key === 'v') { e.preventDefault(); pasteClipboard(); return; }
       if (mod) return;
       if (key === 'pageup') { e.preventDefault(); switchPageBy(-1); return; }
       if (key === 'pagedown') { e.preventDefault(); switchPageBy(1); return; }
       if (key === 'delete' || key === 'backspace') {
-        if (dragRef.current) return;
-        const id = selectedId;
-        if (!id) return;
+        if (dragRef.current || !selectedIdsRef.current.length) return;
         e.preventDefault();
-        commit(elementsRef.current.filter((el) => el.id !== id));
-        setSelectedId(null);
+        deleteSelection();
         return;
       }
-      if (key === 'escape') { setSelectedId(null); return; }
+      if (key === 'escape') { setSelection([]); marqueeRef.current = null; setMarquee(null); return; }
       const shortcuts: Record<string, Tool> = { p: 'pen', h: 'highlighter', e: 'eraser', t: 'text', s: 'select', l: 'line', r: 'rect', o: 'ellipse' };
       if (shortcuts[key]) chooseTool(shortcuts[key]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedId, undo, redo, commit, zoomBy, setLayout, switchPageBy]);
+  }, [undo, redo, commit, zoomBy, setLayout, switchPageBy, setSelection, copySelection, cutSelection, pasteClipboard, deleteSelection, tool]);
 
   const onSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     const p = toWorld(e.clientX, e.clientY);
     if (tool === 'select') {
-      setSelectedId(null);
+      // Drag on empty board: rubber-band select. A plain tap clears the selection.
+      const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      marqueeRef.current = { start: p, current: p, additive, base: additive ? [...selectedIdsRef.current] : [] };
+      if (!additive) setSelection([]);
+      setMarquee({ x: p.x, y: p.y, w: 0, h: 0 });
+      try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* pointer capture is optional */ }
       return;
     }
     if (tool === 'eraser') {
@@ -607,13 +683,7 @@ export function BoardTab() {
       return;
     }
     if (tool === 'text') {
-      const text = textValue.trim() || 'متن';
-      const el: BoardElement = {
-        id: uid('el'), type: 'text', color, strokeWidth: 2, visible: true,
-        x: clamp(p.x, 10, BOARD_W - 200), y: clamp(p.y, 40, BOARD_H - 20), text, fontSize: 36
-      };
-      commit([...elementsRef.current, el]);
-      setSelectedId(el.id);
+      addTextAt(p);
       return;
     }
     const id = uid('el');
@@ -637,6 +707,12 @@ export function BoardTab() {
 
   const onSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const p = toWorld(e.clientX, e.clientY);
+    const mq = marqueeRef.current;
+    if (mq) {
+      mq.current = p;
+      setMarquee(normalizeRect(mq.start, p));
+      return;
+    }
     if (eraseRef.current) {
       eraseAt(p);
       return;
@@ -659,6 +735,17 @@ export function BoardTab() {
   };
 
   const finishStroke = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const mq = marqueeRef.current;
+    if (mq) {
+      marqueeRef.current = null;
+      try { svgRef.current?.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      const box = normalizeRect(mq.start, mq.current);
+      setMarquee(null);
+      if (box.w < 5 && box.h < 5) return;
+      const hits = elementsInBox(elementsRef.current, box);
+      setSelection(mq.additive ? Array.from(new Set([...mq.base, ...hits])) : hits);
+      return;
+    }
     if (eraseRef.current) { eraseRef.current = false; return; }
     const draw = drawRef.current;
     if (!draw || !draft) return;
@@ -676,20 +763,21 @@ export function BoardTab() {
     setDraft(null);
     if (finalElement) {
       commit([...elementsRef.current, finalElement]);
-      setSelectedId(finalElement.id);
+      setSelection([finalElement.id]);
     }
   };
 
   const eraseAt = (p: Point) => {
     for (let i = elementsRef.current.length - 1; i >= 0; i--) {
       const el = elementsRef.current[i];
-      if (hitElement(el, p, 10)) {
+      // The eraser removes whole elements one by one (hidden elements are left untouched).
+      if (el.visible !== false && hitElement(el, p, 10)) {
         const next = elementsRef.current.filter((item) => item.id !== el.id);
         pastRef.current.push(elementsRef.current);
         if (pastRef.current.length > 60) pastRef.current.shift();
         futureRef.current = [];
         applyElements(next);
-        setSelectedId((id) => (id === el.id ? null : id));
+        setSelection(selectedIdsRef.current.filter((id) => id !== el.id));
         setHistoryTick((t) => t + 1);
         return;
       }
@@ -701,8 +789,19 @@ export function BoardTab() {
     if (tool !== 'select') return;
     e.stopPropagation();
     e.preventDefault();
-    setSelectedId(el.id);
-    dragRef.current = { id: el.id, start: toWorld(e.clientX, e.clientY), originalAll: elementsRef.current, original: el, moved: false };
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    let ids = selectedIdsRef.current;
+    if (additive) {
+      ids = ids.includes(el.id) ? ids.filter((id) => id !== el.id) : [...ids, el.id];
+      setSelection(ids);
+      if (!ids.includes(el.id)) return;
+    } else if (!ids.includes(el.id)) {
+      ids = [el.id];
+      setSelection(ids);
+    }
+    // Dragging any selected element moves the whole selection together.
+    const origins = elementsRef.current.filter((item) => ids.includes(item.id));
+    dragRef.current = { ids, start: toWorld(e.clientX, e.clientY), originalAll: elementsRef.current, originals: origins, moved: false };
   };
 
   const validateFormula = (expr: string): string | null => {
@@ -711,6 +810,56 @@ export function BoardTab() {
       return null;
     } catch (error) {
       return mathErrorMessage(error);
+    }
+  };
+
+  const validateTex = (tex: string): string | null => {
+    // renderKatex never throws; an invalid formula comes back with a katex-error element.
+    return renderKatex(tex, true).includes('katex-error') ? 'این عبارت LaTeX درست نیست؛ مثلاً \\frac{1}{2} یا x^2.' : null;
+  };
+
+  /** Turn any formula card on the board into an editable input (double-click or the edit button). */
+  const startFormulaEdit = (el: BoardElement) => {
+    const raw = el.expr ?? '';
+    const tex = raw.startsWith('tex:');
+    formulaEditRef.current = { id: el.id, tex };
+    setEditingFormula({ id: el.id, value: tex ? raw.slice(4) : raw, tex, error: null });
+    setSelection([el.id]);
+    if (tool !== 'select') setTool('select');
+  };
+
+  const finishFormulaEdit = (save: boolean) => {
+    const current = formulaEditRef.current;
+    const edit = editingFormula;
+    if (!current || !edit) return;
+    if (!save) {
+      formulaEditRef.current = null;
+      setEditingFormula(null);
+      return;
+    }
+    const value = edit.value.trim();
+    if (!value) {
+      setEditingFormula({ ...edit, error: 'عبارت خالی است؛ یک عبارت ریاضی بنویس.' });
+      return;
+    }
+    const el = elementsRef.current.find((item) => item.id === current.id);
+    if (!el) {
+      formulaEditRef.current = null;
+      setEditingFormula(null);
+      return;
+    }
+    const error = current.tex ? validateTex(value) : validateFormula(value);
+    if (error) {
+      // Keep the editor open so the teacher can fix the expression.
+      setEditingFormula({ ...edit, error });
+      return;
+    }
+    const nextExpr = current.tex ? `tex:${value}` : value;
+    formulaEditRef.current = null;
+    setEditingFormula(null);
+    if (nextExpr !== (el.expr ?? '')) {
+      commit(elementsRef.current.map((item) => (item.id === current.id ? { ...item, expr: nextExpr } : item)));
+      notify('عبارت روی تخته ویرایش شد.', 'success');
     }
   };
 
@@ -726,21 +875,83 @@ export function BoardTab() {
       x: 90 + offset, y: 80 + offset, expr: trimmed, fontSize: 54
     };
     commit([...elementsRef.current, el]);
-    setSelectedId(el.id);
+    setSelection([el.id]);
     if (!quiet) notify('فرمول روی تخته قرار گرفت.', 'success');
   };
 
   const addFormula = () => addFormulaExpr(formulaInput);
 
-  const addTextAtCenter = () => {
-    const text = textValue.trim();
-    if (!text) { notify('ابتدا متن را در کادر بنویس.', 'info'); return; }
+  /** Centre of the visible part of the board (works with zoom and scrolling on any phone). */
+  const visibleCenter = (): Point => {
+    const layer = layerRef.current;
+    const scroller = layer?.parentElement;
+    const layerW = layer?.clientWidth || 900;
+    const layerH = layer?.clientHeight || 540;
+    if (scroller) {
+      const sx = scroller.scrollLeft ?? 0;
+      const sy = scroller.scrollTop ?? 0;
+      const cx = (sx + scroller.clientWidth / 2) / layerW;
+      const cy = (sy + scroller.clientHeight / 2) / layerH;
+      return { x: clamp(cx * BOARD_W, 0, BOARD_W), y: clamp(cy * BOARD_H, 0, BOARD_H) };
+    }
+    return { x: BOARD_W / 2, y: BOARD_H / 2 };
+  };
+
+  const startTextEdit = (el: BoardElement, isNew: boolean) => {
+    editingRef.current = { id: el.id, isNew };
+    setSelection([el.id]);
+    setEditingTextId(el.id);
+    setEditingText(el.text ?? '');
+    if (tool !== 'select') setTool('select');
+  };
+
+  const finishTextEdit = (cancel = false) => {
+    const current = editingRef.current;
+    if (!current) return;
+    editingRef.current = null;
+    const el = elementsRef.current.find((item) => item.id === current.id);
+    const value = editingText.trim();
+    setEditingTextId(null);
+    if (!el) return;
+    if (cancel) {
+      if (current.isNew) {
+        applyElements(elementsRef.current.filter((item) => item.id !== current.id));
+        setSelection([]);
+      }
+      return;
+    }
+    const text = value || 'متن';
+    if (text !== (el.text ?? '')) commit(elementsRef.current.map((item) => (item.id === current.id ? { ...item, text } : item)));
+  };
+
+  /** Add a text box on the board itself (inside the visible board area) and edit it in place. */
+  const addTextAt = (p?: Point, preset?: string) => {
+    const at = p ?? visibleCenter();
+    const existing = elementsRef.current.filter((item) => item.type === 'text').length;
+    const step = (existing % 5) * 26;
+    const fontSize = 36;
+    const x = clamp(at.x - (p ? 0 : 90) + step, 20, BOARD_W - 260);
+    const y = clamp(at.y + (p ? 0 : step), fontSize + 12, BOARD_H - 24);
     const el: BoardElement = {
       id: uid('el'), type: 'text', color, strokeWidth: 2, visible: true,
-      x: 160, y: 220, text, fontSize: 40
+      x, y, text: preset ?? '', fontSize
     };
     commit([...elementsRef.current, el]);
-    setSelectedId(el.id);
+    if (preset !== undefined) {
+      setSelection([el.id]);
+      return;
+    }
+    startTextEdit(el, true);
+  };
+
+  const addTextAtCenter = () => {
+    const text = textValue.trim();
+    if (!text) {
+      // With an empty box, add a new text box on the board and let the teacher type in place.
+      addTextAt();
+      return;
+    }
+    addTextAt(undefined, text);
   };
 
   const addImage = (
@@ -755,7 +966,7 @@ export function BoardTab() {
       ...(pdf ? { pdfId: pdf.id, pdfPage: pdf.page, pdfPages: pdf.pages } : {})
     };
     commit([...elementsRef.current, el]);
-    setSelectedId(el.id);
+    setSelection([el.id]);
     if (!pdf) notify('تصویر روی تخته قرار گرفت. با ابزار انتخاب آن را جابه‌جا کن، از گوشه اندازه‌اش را تغییر بده یا بزرگ و کوچک کن.', 'success');
   };
 
@@ -831,7 +1042,7 @@ export function BoardTab() {
   const startImageResize = (el: BoardElement) => (e: ReactPointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setSelectedId(el.id);
+    setSelection([el.id]);
     const w = Math.max(1, el.w ?? 100);
     const h = Math.max(1, el.h ?? 100);
     imageResizeRef.current = {
@@ -880,7 +1091,7 @@ export function BoardTab() {
     const node = layerRef.current;
     if (!node) return;
     setBusy(kind);
-    setSelectedId(null);
+    setSelection([]);
     await new Promise((resolve) => setTimeout(resolve, 80));
     try {
       const { toPng, toSvg } = await import('html-to-image');
@@ -910,17 +1121,15 @@ export function BoardTab() {
     commit(elementsRef.current.map((el) => (el.id === selected.id ? { ...el, ...patch } : el)));
   };
 
-  const deleteSelected = () => {
-    if (!selected) return;
-    commit(elementsRef.current.filter((el) => el.id !== selected.id));
-    setSelectedId(null);
-  };
+  const deleteSelected = () => { deleteSelection(); };
 
   const duplicateSelected = () => {
-    if (!selected) return;
-    const copy = shifted({ ...selected, id: uid('el') }, 28, 28);
-    commit([...elementsRef.current, copy]);
-    setSelectedId(copy.id);
+    const ids = selectedIdsRef.current;
+    const picked = elementsRef.current.filter((el) => ids.includes(el.id));
+    if (!picked.length) return;
+    const copies = picked.map((el) => shifted({ ...el, id: uid('el') }, 28, 28));
+    commit([...elementsRef.current, ...copies]);
+    setSelection(copies.map((el) => el.id));
   };
 
   const toggleVisible = (id: string) => {
@@ -941,7 +1150,7 @@ export function BoardTab() {
     if (!elementsRef.current.length) return;
     if (!window.confirm('همه اشیای تخته پاک شوند؟ می‌توانی با «واگرد» آن‌ها را برگردانی.')) return;
     commit([]);
-    setSelectedId(null);
+    setSelection([]);
   };
 
   const toggleFullscreen = async () => {
@@ -1021,7 +1230,7 @@ export function BoardTab() {
   // ---------- rendering helpers ----------
   const renderSvgElement = (el: BoardElement) => {
     if (el.visible === false) return null;
-    const isSelected = el.id === selectedId;
+    const isSelected = selectedSet.has(el.id);
     const common = {
       className: `board-el ${isSelected ? 'selected' : ''}`,
       onPointerDown: (e: ReactPointerEvent<SVGElement>) => startDrag(e, el),
@@ -1063,6 +1272,8 @@ export function BoardTab() {
           />
         );
       case 'text':
+        // While the text is being edited in place, the HTML editor replaces the SVG text.
+        if (el.id === editingTextId) return null;
         return (
           <text
             key={el.id} {...common}
@@ -1079,7 +1290,11 @@ export function BoardTab() {
             key={el.id} {...common}
             href={el.src} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 100} height={el.h ?? 100}
             preserveAspectRatio="xMidYMid meet"
-          />
+            style={{ cursor: tool === 'select' ? (el.animItemId ? 'pointer' : 'move') : tool === 'eraser' ? 'cell' : 'crosshair' }}
+            onDoubleClick={() => { if (el.animItemId) openConceptAnimation(el.animItemId); }}
+          >
+            {el.animItemId && <title>برای دیدن انیمیشن مرتبط این صفحه دوبار بزن</title>}
+          </image>
         );
       default:
         return null;
@@ -1141,13 +1356,31 @@ export function BoardTab() {
                       {id === 'layers' && (
                         <>
                           <div className="side-label"><Layers size={15} /> لایه‌ها و اشیا ({faDigits(pageElements.length)})</div>
+                          {pageElements.length > 0 && (
+                            <div className="btn-row">
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setTool('select'); setSelection(pageElements.filter((el) => el.visible !== false).map((el) => el.id)); }}><Check size={14} /> انتخاب همه</button>
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelection([])} disabled={!selectedIds.length}><X size={14} /> لغو انتخاب</button>
+                            </div>
+                          )}
                           {pageElements.length === 0 ? (
                             <p className="hint-text">هنوز چیزی روی تخته نیست. با قلم بنویس یا یک فرمول اضافه کن.</p>
                           ) : (
                             <ul className="layer-list">
                               {reverseLayers.map((el) => (
-                                <li key={el.id} className={`layer-item ${selectedId === el.id ? 'selected' : ''}`}>
-                                  <button type="button" className="layer-select" onClick={() => { setSelectedId(el.id); if (tool !== 'select') setTool('select'); }} title={elementSnippet(el)}>
+                                <li key={el.id} className={`layer-item ${selectedSet.has(el.id) ? 'selected' : ''}`}>
+                                  <button
+                                    type="button" className="layer-select"
+                                    onClick={(e) => {
+                                      if (tool !== 'select') setTool('select');
+                                      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                                        const cur = selectedIdsRef.current;
+                                        setSelection(cur.includes(el.id) ? cur.filter((id) => id !== el.id) : [...cur, el.id]);
+                                      } else {
+                                        setSelection([el.id]);
+                                      }
+                                    }}
+                                    title={`${elementSnippet(el)} — برای انتخاب چندتایی Shift یا Ctrl بزن`}
+                                  >
                                     <span className="layer-dot" style={{ background: el.color }} />
                                     <span className="layer-name">{elementSnippet(el)}</span>
                                   </button>
@@ -1210,7 +1443,19 @@ export function BoardTab() {
 
                       {id === 'props' && (
                         <>
-                          {selected ? (
+                          {selectedIds.length > 1 ? (
+                            <div className="selected-props ws-selected-props">
+                              <div className="side-label">{faDigits(selectedIds.length)} شیء انتخاب شده</div>
+                              <p className="hint-text">می‌توانی همه را با هم جابه‌جا کنی، برش بزنی، کپی بگیری، بچسبانی یا حذف کنی.</p>
+                              <div className="btn-row">
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={cutSelection}><Scissors size={15} /> برش</button>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={copySelection}><Copy size={15} /> کپی</button>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={pasteClipboard} disabled={!clipboardCount}><ClipboardPaste size={15} /> چسباندن</button>
+                                <button type="button" className="btn btn-danger btn-sm" onClick={deleteSelection}><Trash2 size={15} /> حذف</button>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelection([])}><X size={15} /> لغو انتخاب</button>
+                              </div>
+                            </div>
+                          ) : selected ? (
                             <div className="selected-props ws-selected-props">
                               <div className="side-label">شیء انتخاب‌شده: {ELEMENT_LABELS[selected.type]}</div>
                               <label className="field-label">
@@ -1235,6 +1480,11 @@ export function BoardTab() {
                                       </div>
                                     </>
                                   )}
+                                  {selected.animItemId && (
+                                    <div className="btn-row ws-mt">
+                                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openConceptAnimation(selected.animItemId!)}><Play size={15} /> انیمیشن مرتبط این صفحه</button>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                               {selected.type !== 'image' && (
@@ -1250,6 +1500,9 @@ export function BoardTab() {
                                 </label>
                               )}
                               <div className="btn-row">
+                                {selected.type === 'formula' && (
+                                  <button type="button" className="btn btn-soft btn-sm" onClick={() => startFormulaEdit(selected)}><PenLine size={15} /> ویرایش عبارت</button>
+                                )}
                                 <button type="button" className="btn btn-ghost btn-sm" onClick={duplicateSelected}><Copy size={15} /> تکثیر</button>
                                 <button type="button" className="btn btn-danger btn-sm" onClick={deleteSelected}><Trash2 size={15} /> حذف</button>
                               </div>
@@ -1426,10 +1679,13 @@ export function BoardTab() {
                   {board.background === 'ruled' && <rect x="0" y="0" width={BOARD_W} height={BOARD_H} fill="url(#board-ruled)" pointerEvents="none" />}
                   {pageElements.filter((el) => el.type !== 'formula').map(renderSvgElement)}
                   {renderDraft()}
+                  {marquee && (marquee.w > 0 || marquee.h > 0) && (
+                    <rect className="board-marquee" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} pointerEvents="none" />
+                  )}
                 </svg>
 
-                {pageElements.filter((el) => el.type === 'formula' && el.visible !== false).map((el) => {
-                  const selectedFormula = el.id === selectedId;
+                {pageElements.filter((el) => el.type === 'formula' && el.visible !== false && el.id !== editingFormula?.id).map((el) => {
+                  const selectedFormula = selectedSet.has(el.id);
                   return (
                     <div
                       key={el.id}
@@ -1443,12 +1699,77 @@ export function BoardTab() {
                         touchAction: 'none'
                       }}
                       onPointerDown={(e) => startDrag(e, el)}
-                      title={elementSnippet(el)}
+                      onDoubleClick={(e) => { e.stopPropagation(); startFormulaEdit(el); }}
+                      title={`${elementSnippet(el)} — برای ویرایش دوبار بزن`}
                     >
                       {el.expr?.startsWith('tex:') ? <MathText tex={el.expr.slice(4)} /> : <MathText expr={el.expr} />}
                     </div>
                   );
                 })}
+
+                {editingFormula && (() => {
+                  const el = pageElements.find((item) => item.id === editingFormula.id);
+                  if (!el) return null;
+                  const fs = el.fontSize ?? 54;
+                  return (
+                    <div
+                      className="board-formula-editor-wrap no-print"
+                      data-export-ignore="true"
+                      style={{ left: `${((el.x ?? 0) / BOARD_W) * 100}%`, top: `${(((el.y ?? 0) - 16) / BOARD_H) * 100}%` }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        className={`board-formula-editor ${editingFormula.error ? 'invalid' : ''}`}
+                        dir="ltr"
+                        autoFocus
+                        value={editingFormula.value}
+                        placeholder={editingFormula.tex ? '\\frac{1}{2} + x^2' : '(x + 1)^2'}
+                        aria-label="ویرایش عبارت ریاضی روی تخته"
+                        title={editingFormula.tex ? 'این فرمول با LaTeX نوشته شده است' : 'عبارت ریاضی؛ مثلاً (x+1)^2 یا 2x+3=11'}
+                        style={{ fontSize: `${Math.max(13, ((fs * 0.62) / BOARD_W) * layerWidth)}px` }}
+                        onChange={(e) => setEditingFormula({ ...editingFormula, value: e.target.value, error: null })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') { e.preventDefault(); finishFormulaEdit(true); }
+                          if (e.key === 'Escape') { e.preventDefault(); finishFormulaEdit(false); }
+                        }}
+                        onBlur={() => finishFormulaEdit(true)}
+                      />
+                      {editingFormula.error && <span className="board-formula-editor-error" role="alert">{editingFormula.error}</span>}
+                      <span className="board-formula-editor-hint">Enter = ثبت • Esc = لغو</span>
+                    </div>
+                  );
+                })()}
+
+                {editingTextId && (() => {
+                  const el = pageElements.find((item) => item.id === editingTextId);
+                  if (!el) return null;
+                  const fs = el.fontSize ?? 36;
+                  return (
+                    <input
+                      className="board-text-editor no-print"
+                      data-export-ignore="true"
+                      dir="rtl"
+                      autoFocus
+                      value={editingText}
+                      placeholder="متن را اینجا بنویس…"
+                      aria-label="متن روی تخته"
+                      style={{
+                        left: `${((el.x ?? 0) / BOARD_W) * 100}%`,
+                        top: `${(((el.y ?? 0) - fs) / BOARD_H) * 100}%`,
+                        fontSize: `${Math.max(14, (fs / BOARD_W) * layerWidth)}px`,
+                        color: el.color,
+                        minWidth: `${Math.max(150, (220 / BOARD_W) * layerWidth)}px`
+                      }}
+                      onChange={(e) => setEditingText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); finishTextEdit(false); }
+                        if (e.key === 'Escape') { e.preventDefault(); finishTextEdit(true); }
+                      }}
+                      onBlur={() => finishTextEdit(false)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    />
+                  );
+                })()}
 
                 {pageElements.filter((el) => el.type === 'image' && el.visible !== false).map((el) => {
                   if (el.id !== selectedId) return null;
@@ -1476,6 +1797,12 @@ export function BoardTab() {
                       >
                         <button type="button" className="tb-btn" onClick={() => zoomImageElement(el, 1 / 1.15)} title="کوچک‌تر کردن تصویر" aria-label="کوچک‌تر کردن تصویر"><ZoomOut size={17} /></button>
                         <button type="button" className="tb-btn" onClick={() => zoomImageElement(el, 1.15)} title="بزرگ‌تر کردن تصویر" aria-label="بزرگ‌تر کردن تصویر"><ZoomIn size={17} /></button>
+                        {el.animItemId && (
+                          <>
+                            <span className="tb-sep" />
+                            <button type="button" className="tb-btn tb-anim-link" onClick={() => openConceptAnimation(el.animItemId!)} title="رفتن به انیمیشن مرتبط این صفحه" aria-label="رفتن به انیمیشن مرتبط این صفحه"><Play size={17} /></button>
+                          </>
+                        )}
                         {el.pdfId && (
                           <>
                             <span className="tb-sep" />
@@ -1549,6 +1876,19 @@ export function BoardTab() {
             </span>
           </div>
 
+          {(selectedIds.length > 0 || clipboardCount > 0) && (
+            <div className="board-selbar no-print" role="toolbar" aria-label="ابزارهای انتخاب، برش، کپی و چسباندن">
+              <span className="board-selbar-count">
+                {selectedIds.length ? `${faDigits(selectedIds.length)} شیء انتخاب شده` : `${faDigits(clipboardCount)} شیء در حافظه`}
+              </span>
+              <button type="button" className="tb-btn" onClick={cutSelection} disabled={!selectedIds.length} title="برش انتخاب (Ctrl+X)" aria-label="برش انتخاب"><Scissors size={18} /></button>
+              <button type="button" className="tb-btn" onClick={copySelection} disabled={!selectedIds.length} title="کپی انتخاب (Ctrl+C)" aria-label="کپی انتخاب"><Copy size={18} /></button>
+              <button type="button" className="tb-btn" onClick={pasteClipboard} disabled={!clipboardCount} title="چسباندن (Ctrl+V)" aria-label="چسباندن"><ClipboardPaste size={18} /></button>
+              <button type="button" className="tb-btn" onClick={deleteSelection} disabled={!selectedIds.length} title="حذف انتخاب (Delete)" aria-label="حذف انتخاب"><Trash2 size={18} /></button>
+              <button type="button" className="tb-btn" onClick={() => setSelection([])} disabled={!selectedIds.length} title="لغو انتخاب (Esc)" aria-label="لغو انتخاب"><X size={18} /></button>
+            </div>
+          )}
+
           {/* Floating compact toolbar */}
           <div className="ws-toolbar no-print" role="toolbar" aria-label="نوار ابزار سریع تخته">
             <button type="button" className={`tb-btn ${leftOpen ? 'active-panel' : ''}`} onClick={() => setLayout({ leftOpen: !leftOpen })} title="پنل ابزارهای رسم و ریاضی (Alt+1)" aria-label="نمایش یا بستن پنل ابزارها" aria-pressed={leftOpen}>
@@ -1564,7 +1904,7 @@ export function BoardTab() {
             <button type="button" className={`tb-btn ${tool === 'eraser' ? 'active' : ''}`} onClick={() => chooseTool('eraser')} title="پاک‌کن (E)" aria-label="پاک‌کن" aria-pressed={tool === 'eraser'}><Eraser size={19} /></button>
             <button type="button" className="tb-btn" onClick={() => { openLeft('expressions'); window.setTimeout(() => formulaInputRef.current?.focus(), 240); }} title="افزودن عبارت ریاضی" aria-label="افزودن عبارت ریاضی"><Sigma size={19} /></button>
             <button type="button" className="tb-btn" onClick={() => { chooseTool('rect'); openLeft('draw'); }} title="افزودن شکل هندسی" aria-label="افزودن شکل هندسی"><Square size={19} /></button>
-            <button type="button" className={`tb-btn ${tool === 'text' ? 'active' : ''}`} onClick={() => { chooseTool('text'); openLeft('draw'); }} title="افزودن متن (T)" aria-label="افزودن متن" aria-pressed={tool === 'text'}><Type size={19} /></button>
+            <button type="button" className={`tb-btn ${tool === 'text' ? 'active' : ''}`} onClick={() => { chooseTool('text'); addTextAt(); }} title="افزودن متن روی تخته (T)" aria-label="افزودن متن روی تخته" aria-pressed={tool === 'text'}><Type size={19} /></button>
             <span className="tb-sep" />
             <button type="button" className="tb-btn" onClick={undo} disabled={!canUndo} title="واگرد (Ctrl+Z)" aria-label="واگرد"><Undo2 size={19} /></button>
             <button type="button" className="tb-btn" onClick={redo} disabled={!canRedo} title="ازنو (Ctrl+Y)" aria-label="ازنو"><Redo2 size={19} /></button>
@@ -1606,7 +1946,7 @@ export function BoardTab() {
                             {(Object.keys(TOOL_LABELS) as Tool[]).map((t) => {
                               const TIcon = TOOL_ICONS[t];
                               return (
-                                <button key={t} type="button" className={`tool-btn ${tool === t ? 'active' : ''}`} onClick={() => chooseTool(t)} title={TOOL_LABELS[t]} aria-pressed={tool === t}>
+                                <button key={t} type="button" className={`tool-btn ${tool === t ? 'active' : ''}`} onClick={() => { chooseTool(t); if (t === 'text') addTextAt(); }} title={t === 'text' ? 'افزودن متن روی تخته' : TOOL_LABELS[t]} aria-pressed={tool === t}>
                                   <TIcon size={18} /><span>{TOOL_LABELS[t]}</span>
                                 </button>
                               );
@@ -1631,7 +1971,8 @@ export function BoardTab() {
                               <input className="input" value={textValue} onChange={(e) => setTextValue(e.target.value)} placeholder="متن فارسی…" aria-label="متن برای تخته" />
                               <button type="button" className="btn btn-ghost btn-sm" onClick={addTextAtCenter} title="افزودن متن در وسط تخته">افزودن</button>
                             </div>
-                            <p className="hint-text">با ابزار «متن» روی هر جای تخته کلیک کن تا متن همان‌جا نوشته شود.</p>
+                            <p className="hint-text">با زدن دکمهٔ «متن» یک کادر متن در وسط تخته ساخته می‌شود و همان‌جا تایپ می‌کنی؛ Enter یا بیرون زدن = ثبت، Esc = لغو. با ابزار متن روی هر جای تخته بزن تا متن همان‌جا ساخته شود.</p>
+                            <p className="hint-text">پاک‌کن هر شیء را کامل پاک می‌کند؛ با کشیدن، چند شیء جداگانه پاک می‌شود. برای پاک کردن چند شیء با هم، آن‌ها را با ابزار انتخاب برگزین و «حذف» بزن.</p>
                           </div>
                           <div className="side-section">
                             <div className="side-label">وارد کردن فایل</div>
@@ -1678,7 +2019,7 @@ export function BoardTab() {
                             <button type="button" className="btn btn-soft btn-sm" onClick={() => setHwOpen(true)}><PenLine size={15} /> دست‌نویسی ریاضی</button>
                             <button type="button" className="btn btn-ghost btn-sm" onClick={() => goToTab('expressions')}>ویرایشگر عبارت‌ها</button>
                           </div>
-                          <p className="hint-text">کسر را با <code dir="ltr">a/b</code>، توان را با <code dir="ltr">^</code> و رادیکال را با <code dir="ltr">sqrt()</code> بنویس.</p>
+                          <p className="hint-text">کسر را با <code dir="ltr">a/b</code>، توان را با <code dir="ltr">^</code> و رادیکال را با <code dir="ltr">sqrt()</code> بنویس. هر عبارتی که روی تخته گذاشتی (نه فقط نمونه‌ها) بعداً قابل ویرایش است: دوبار روی آن بزن یا از پنل «تنظیمات اشکال و عبارت‌ها» دکمهٔ «ویرایش عبارت» را بزن.</p>
                         </>
                       )}
 

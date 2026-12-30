@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  Box, RotateCcw, Eye, EyeOff, UnfoldVertical, ScanLine, Play, Pause, Info, AlertCircle, Move3d, Palette, Layers
+  Box, RotateCcw, Eye, EyeOff, UnfoldVertical, ScanLine, Play, Pause, Info, AlertCircle, Move3d, Palette, Layers, X
 } from 'lucide-react';
 import { buildFoldingGroup, supportsFolding } from './FoldingSolid';
 import { useApp } from '../../context';
@@ -219,6 +219,8 @@ export function ThreeDTab() {
   const [webglError, setWebglError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [foldMode, setFoldMode] = useState(false);
+  // Explanations sit in a collapsible drawer beside the 3D view, hidden until the teacher taps «i».
+  const [guideOpen, setGuideOpen] = useState(false);
   const [foldProgress, setFoldProgress] = useState(1);
   const [foldPlaying, setFoldPlaying] = useState(false);
   const foldProgressRef = useRef(foldProgress);
@@ -413,6 +415,7 @@ export function ThreeDTab() {
       </div>
 
       <div className="three-layout">
+        <div className="three-view-wrap">
         <section className="card three-canvas-card">
           <div className="three-head">
             <div>
@@ -431,6 +434,13 @@ export function ThreeDTab() {
                 <Layers size={16} /> {foldMode ? 'خروج از نمای تا کردن' : 'تا کردن گسترده'}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={resetCamera} title="بازگشت دوربین به نمای اولیه"><RotateCcw size={16} /> نمای دوربین</button>
+              <button
+                type="button" className={`btn btn-sm ${guideOpen ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setGuideOpen((v) => !v)} title="توضیحات و نکته‌های آموزشی"
+                aria-label="نمایش یا بستن توضیحات" aria-pressed={guideOpen}
+              >
+                <Info size={16} /> توضیحات
+              </button>
             </div>
           </div>
 
@@ -457,7 +467,6 @@ export function ThreeDTab() {
                     />
                   </label>
                 </div>
-                <small>۰٪ گسترده تخت کنار هم • ۱۰۰٪ شکل کامل. شکل را با ماوس یا لمس بچرخان و بزرگ‌نمایی کن.</small>
               </div>
             )}
             {webglError && (
@@ -486,13 +495,22 @@ export function ThreeDTab() {
             <span className="three-axes-legend"><i className="axis-x" />x <i className="axis-y" />y <i className="axis-z" />z</span>
           </div>
 
-          {three.crossSection && (
-            <div className="info-banner cross-section-note">
-              <ScanLine size={17} />
-              <span>صفحه برش از وسط شکل (صفحه y = ۰) می‌گذرد و موازی قاعده است. مقطع ایجادشده: <strong>{CROSS_SECTION[three.solid]}</strong>.</span>
-            </div>
-          )}
         </section>
+
+        <aside className={`three-guide ${guideOpen ? 'open' : ''}`} aria-hidden={!guideOpen} aria-label="توضیحات فضای سه‌بعدی">
+          <header className="three-guide-head">
+            <strong><Info size={16} /> توضیحات</strong>
+            <button type="button" className="icon-btn icon-btn-sm" onClick={() => setGuideOpen(false)} title="بستن توضیحات" aria-label="بستن توضیحات"><X size={16} /></button>
+          </header>
+          <div className="three-guide-body">
+            <p>شکل را با ماوس یا لمس بچرخان و بزرگ‌نمایی کن؛ چرخ ماوس یا دو انگشت = بزرگ‌نمایی، راست‌کلیک یا دو انگشت = جابه‌جایی.</p>
+            <p>در نمای گسترده، شکل روی صفحه باز می‌شود؛ با تا کردن درزها همان شکل سه‌بعدی ساخته می‌شود (۰٪ گستردهٔ تخت، ۱۰۰٪ شکل کامل).</p>
+            <p>مساحت سطح از جمع مساحت همه بخش‌های گسترده به دست می‌آید. حجم مخروط یک‌سوم حجم استوانه هم‌قاعده و هم‌ارتفاع است.</p>
+            <p>مقادیر تا دو رقم اعشار گرد شده‌اند و عدد π دقیق به کار رفته است؛ فرمول‌ها را می‌توانی با π بنویسی.</p>
+            <p>مقطع افقی{three.crossSection ? ' (صفحه برش فعال است)' : ' (برای دیدنش صفحه برش را روشن کن)'}: <strong>{CROSS_SECTION[three.solid]}</strong>. صفحه برش از وسط شکل (صفحه y = ۰) می‌گذرد و موازی قاعده است.</p>
+          </div>
+        </aside>
+        </div>
 
         <aside className="three-side">
           <section className="card">
@@ -565,17 +583,6 @@ export function ThreeDTab() {
                 </div>
               ))}
             </div>
-            <p className="hint-text">مقادیر تا دو رقم اعشار گرد شده‌اند. عدد π در محاسبه‌ها به‌صورت دقیق (π) به کار رفته است؛ بنابراین فرمول‌ها را می‌توانی با π بنویسی.</p>
-            <p className="hint-text">مقطع افقی{three.crossSection ? ' (فعال)' : ''}: {CROSS_SECTION[three.solid]}.</p>
-          </section>
-
-          <section className="card tips-card">
-            <div className="card-title-row"><h2><Info size={18} /> نکته آموزشی</h2></div>
-            <ul className="tips-list">
-              <li>در نمای گسترده، شکل را روی صفحه باز می‌بینیم؛ با تا کردن درزها همان شکل سه‌بعدی ساخته می‌شود.</li>
-              <li>بین «گسترده» و حجم رابطه مستقیم وجود دارد: مساحت سطح از جمع مساحت همه بخش‌های گسترده به دست می‌آید.</li>
-              <li>برای مقایسه، حجم مخروط یک‌سوم حجم استوانه هم‌قاعده و هم‌ارتفاع است.</li>
-            </ul>
           </section>
         </aside>
       </div>
