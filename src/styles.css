@@ -1839,3 +1839,20 @@ input[type="color"] { padding: 0; border: 1px solid var(--border); background: n
 .multi-list-row.active { border-color: var(--primary); background: rgba(79, 70, 229, 0.08); }
 .multi-list-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; flex: 1 1 auto; cursor: pointer; }
 .multi-list-meta { font-size: 0.75rem; flex: 0 1 auto; }
+
+/* تخته کلاسی (دسکتاپ و نمایشگر لمسی): همه بخش‌ها دیده شوند و نوار ابزار بریده نشود */
+@media (min-width: 821px) and (min-height: 541px) {
+  .topbar-row { flex-wrap: wrap; justify-content: space-between; }
+  .topbar-row .tabbar { order: 3; flex-basis: 100%; flex-wrap: wrap; justify-content: center; overflow: visible; }
+  .topbar-row .tab-btn span { display: inline; }
+  .app-main-board { padding-bottom: 4.8rem; }
+  .ws-toolbar { position: fixed; top: auto; bottom: 0.6rem; inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 1rem); max-height: none; transform: none; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-radius: 1rem; z-index: 50; }
+  .ws-toolbar > * { flex-shrink: 0; }
+  .ws-toolbar .tb-sep { width: 1px; height: 1.6rem; margin: 0 0.2rem; }
+  .ws-toolbar .tb-btn { width: 2.75rem; height: 2.75rem; }
+}
+/* کل تخته بدون پیمایش در صفحه جا شود */
+@media (min-width: 821px) and (min-height: 541px) {
+  .ws-artboard-wrap { width: 100%; max-width: calc((100dvh - 11.5rem) * 5 / 3); margin-inline: auto; }
+}
+@media (min-width: 821px) and (min-height: 541px) { .ws-footer { display: none; } }
