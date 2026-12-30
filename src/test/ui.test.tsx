@@ -113,6 +113,29 @@ describe('shared controls and lesson workspace render without errors', () => {
     expect(html).toContain('بدون ترک میز کار');
   });
 
+  it('renders the multi-shape board tools (selection, copy, cut, paste, delete)', () => {
+    const state = createDefaultState();
+    state.geometry.shape = 'multi';
+    state.geometry.objects = [
+      { id: 'o1', kind: 'triangle', points: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 2, y: 3 }] },
+      { id: 'o2', kind: 'circle', points: [{ x: 7, y: 2 }, { x: 9, y: 2 }] }
+    ];
+    const html = wrap(state, <GeometryTab />);
+    expect(html).toContain('چند شکل با هم');
+    expect(html).toContain('افزودن شکل');
+    expect(html).toContain('انتخاب همه');
+    expect(html).toContain('لغو انتخاب');
+    expect(html).toContain('کپی');
+    expect(html).toContain('کات');
+    expect(html).toContain('چسباندن');
+    expect(html).toContain('حذف انتخاب');
+    expect(html).toContain('فهرست شکل‌ها');
+    expect(html).toContain('مثلث ۱');
+    expect(html).toContain('دایره ۲');
+    expect(html).toContain('geo-multi');
+    expect(html).toContain('multi-obj');
+  });
+
   it('renders the embedded labs without their own page headings', () => {
     const state = createDefaultState();
     const geo = wrap(state, <GeometryTab embedded />);

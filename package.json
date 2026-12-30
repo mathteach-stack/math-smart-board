@@ -1,7 +1,7 @@
 {
   "name": "riazi-smart-board",
   "private": true,
-  "version": "0.7.2",
+  "version": "0.8.0",
   "type": "module",
   "description": "تخته هوشمند تعاملی ریاضی برای پایه‌های هفتم، هشتم و نهم",
   "scripts": {

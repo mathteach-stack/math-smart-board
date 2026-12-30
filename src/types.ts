@@ -103,7 +103,7 @@ export interface AlgebraState {
   error: string | null;
 }
 
-export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular' | 'vector';
+export type GeometryShape = 'triangle' | 'circle' | 'parallel' | 'perpendicular' | 'vector' | 'multi';
 export type TransformKind =
   | 'none' | 'reflectX' | 'reflectY' | 'origin' | 'rotate90' | 'rotate180' | 'translate'
   | 'rotateAny' | 'central' | 'reflectAxis' | 'translateVec' | 'scale';
@@ -124,6 +124,8 @@ export interface GeometryState {
   view: GeoViewport;
   /** Grid spacing in world units, or 'auto' for an adaptive grid. */
   gridStep: number | 'auto';
+  /** Objects of the multi-shape board (several shapes together, multi-select, copy/cut/delete). */
+  objects: import('./lib/geoObjects').GeoObject[];
 }
 
 /** Saved teaching position of the textbook tab (restored with autosave and projects). */

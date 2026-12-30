@@ -7,11 +7,12 @@ import { C723_ITEMS } from './C723';
 import { C823_ITEMS } from './C823';
 import { C923_ITEMS } from './C923';
 import { ACTIVITY_ITEMS } from './activities';
+import { FILL_ITEMS } from './fill';
 
 export * from './types';
 export { TEXTBOOKS, BOOKS_BY_ID };
 
-export const ALL_ITEMS: TBItem[] = [...C705_ITEMS, ...C805_ITEMS, ...C905_ITEMS, ...C723_ITEMS, ...C823_ITEMS, ...C923_ITEMS, ...ACTIVITY_ITEMS];
+export const ALL_ITEMS: TBItem[] = [...C705_ITEMS, ...C805_ITEMS, ...C905_ITEMS, ...C723_ITEMS, ...C823_ITEMS, ...C923_ITEMS, ...ACTIVITY_ITEMS, ...FILL_ITEMS];
 
 const ITEM_BY_ID = new Map(ALL_ITEMS.map((i) => [i.id, i]));
 export const getItem = (id: string | null | undefined): TBItem | null => (id ? ITEM_BY_ID.get(id) ?? null : null);

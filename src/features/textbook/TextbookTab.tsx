@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BookMarked, LayoutDashboard, Search, PlusCircle, PlayCircle, Filter, Info, RotateCcw, Presentation
+  BookMarked, LayoutDashboard, Search, PlusCircle, PlayCircle, Filter, Info, RotateCcw, Presentation,
+  FileText, Upload, ExternalLink
 } from 'lucide-react';
 import { useApp } from '../../context';
 import { MathText } from '../../components/MathText';
 import { toPersianDigits } from '../../lib/digits';
 import {
   TEXTBOOKS, BOOKS_BY_ID, TYPE_LABELS, ORIGIN_LABELS, filterItems, computeDashboard,
-  type TBItem, type TBGradeFilter, type TBTypeFilter
+  type TBItem, type TBGradeFilter, type TBTypeFilter, type BookId
 } from '../../data/textbook';
+import { uid } from '../../lib/defaults';
+import { listLibraryFiles, saveLibraryFile, type LibraryFileRecord } from '../../lib/storage';
+import type { Grade } from '../../types';
 import { SCENE_KIND_LABELS } from './scenes';
 import { QuestionCard } from './QuestionCard';
 import { ActivityCard } from './ActivityCard';
@@ -23,7 +27,7 @@ const TYPE_BADGE: Record<TBItem['type'], string> = {
 const PAGE_SIZE = 30;
 
 export function TextbookTab() {
-  const { state, update, addBoardTex, addBoardNote, openConceptAnimation } = useApp();
+  const { state, update, addBoardTex, addBoardNote, openConceptAnimation, notify } = useApp();
   const view = state.textbook.view;
   const setView = (next: 'library' | 'lesson' | 'dashboard') => {
     update({ textbook: { ...state.textbook, view: next, workspaceOpen: false } });
@@ -60,6 +64,49 @@ export function TextbookTab() {
   const dashboard = useMemo(() => computeDashboard(), []);
   const visible = items.slice(0, limit);
   const activeFilterCount = [bookId !== 'all', chapterNo !== 'all', lesson !== 'all', type !== 'all', sceneKind !== 'all', query.trim() !== ''].filter(Boolean).length;
+
+  /** Address of the textbook PDF that ships with the web/Android build (public/books). */
+  const bookPdfHref = (id: string) => `books/${id}.pdf`;
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pdfNote, setPdfNote] = useState<string | null>(null);
+  /** Copy one bundled textbook PDF into the on-device library (IndexedDB) so its pages work offline. */
+  const importBookPdf = async (id: BookId) => {
+    if (pdfBusy) return;
+    setPdfBusy(id);
+    setPdfNote(null);
+    try {
+      const res = await fetch(bookPdfHref(id));
+      if (!res.ok) throw new Error('unavailable');
+      const data = await res.arrayBuffer();
+      if (data.byteLength < 1000) throw new Error('unavailable');
+      const meta = BOOKS_BY_ID[id];
+      const name = `${meta.shortTitle} (${meta.code})`;
+      const existing = await listLibraryFiles();
+      const prev = existing.find((f) => f.name === name);
+      const record: LibraryFileRecord = {
+        id: prev?.id ?? uid('pdf'), name, grade: String(meta.grade) as Grade, chapter: 'کتاب کامل',
+        size: data.byteLength, pages: meta.pdfPages, addedAt: Date.now(), data
+      };
+      await saveLibraryFile(record);
+      notify(`فایل PDF «${meta.shortTitle}» در حافظهٔ این دستگاه ذخیره شد. از تب «کتابخانه هوشمند» صفحه‌های کتاب را بدون اینترنت ببین.`, 'success');
+    } catch {
+      setPdfNote('فایل PDF همراه این نسخه در دسترس نیست. فایل‌های PDF شش کتاب در نسخهٔ وب (پوشهٔ books در کنار برنامه) و در بستهٔ اندروید همراه برنامه‌اند؛ اگر index-standalone.html را تنها و بدون پوشهٔ books باز کرده‌ای، PDFها همراه آن نیستند.');
+      notify('فایل PDF همراه این نسخه در دسترس نیست.', 'error');
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+  const pdfActions = (id: BookId) => (
+    <div className="btn-row tb-pdf-row">
+      <a className="btn btn-ghost btn-sm" href={bookPdfHref(id)} target="_blank" rel="noreferrer">
+        <FileText size={15} /> باز کردن PDF کتاب
+      </a>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => importBookPdf(id)} disabled={pdfBusy !== null}>
+        <Upload size={15} /> {pdfBusy === id ? 'در حال بارگذاری…' : 'بارگذاری PDF در کتابخانه'}
+      </button>
+      <span className="hint-text">فایل PDF رسمی کتاب همراه این نسخه است؛ با بارگذاری در کتابخانه، صفحه‌های آن بدون اینترنت در «کتابخانه هوشمند» دیده می‌شود.</span>
+    </div>
+  );
 
   const resetFilters = () => {
     setGrade('all'); setBookId('all'); setChapterNo('all'); setLesson('all'); setType('all'); setSceneKind('all'); setQuery('');
@@ -171,6 +218,20 @@ export function TextbookTab() {
               )}
             </div>
           </section>
+
+          {selectedBook && (
+            <section className="card tb-pdf-card" style={{ marginBottom: '0.9rem' }}>
+              <div className="card-title-row">
+                <h2><FileText size={18} /> PDF کتاب: {selectedBook.shortTitle} ({selectedBook.code})</h2>
+                <span className="badge badge-neutral">{num(selectedBook.pdfPages)} صفحه</span>
+              </div>
+              <p className="tb-item-body">
+                صفحه‌های این کتاب با شمارهٔ چاپی و شمارهٔ PDF در همهٔ موردها آمده است. فایل اصلی PDF همراه نسخه است تا بتوانی هر درس را با کتاب مقابله کنی.
+              </p>
+              {pdfActions(selectedBook.id)}
+              {pdfNote && <div className="info-banner" style={{ marginTop: '0.5rem' }}><Info size={16} /><span>{pdfNote}</span></div>}
+            </section>
+          )}
 
           {visible.length === 0 ? (
             <div className="info-banner"><Info size={18} /><span>با این فیلترها محتوایی پیدا نشد. فیلترها را پاک کن یا کتاب دیگری را انتخاب کن.</span></div>
@@ -288,6 +349,7 @@ export function TextbookTab() {
                 </div>
                 <div className="tb-item-meta">
                   <span>{num(b.pages)} صفحهٔ PDF • {b.book.kind === 'main' ? 'کتاب اصلی' : 'کتاب تکمیلی'} • پایهٔ {num(b.book.grade === 7 ? 'هفتم' : b.book.grade === 8 ? 'هشتم' : 'نهم')}</span>
+                  <a className="btn btn-ghost btn-sm" href={bookPdfHref(b.book.id)} target="_blank" rel="noreferrer"><ExternalLink size={14} /> PDF کتاب</a>
                   <span>صفحه‌های نمودار/تصویر: {num(b.diagramPages)}</span>
                   <span>صفحه‌های بدون لایهٔ متن: {num(b.noTextPages)}</span>
                 </div>

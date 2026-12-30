@@ -176,8 +176,8 @@ describe('lesson teaching order and outline', () => {
         expect(entry.sections.reduce((s, x) => s + x.count, 0)).toBe(entry.itemCount);
       }
     }
-    // Some lessons really have no authored items; the teaching view must report them honestly.
-    expect(outline.some((e) => e.itemCount === 0)).toBe(true);
+    // Every lesson of every book now has authored items to teach.
+    expect(outline.filter((e) => e.itemCount === 0).map((e) => `${e.bookId} ${e.lesson}`)).toEqual([]);
   });
 
   it('orders items by section and keeps all items when a section filter is used', () => {

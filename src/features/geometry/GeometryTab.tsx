@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Triangle, Circle as CircleIcon, Workflow, CornerDownLeft, Grid3X3, Magnet, Play, Pause,
-  RotateCcw, Shapes, Activity, Info, Eye, ZoomIn, ZoomOut, Scan, ArrowUpRight
+  RotateCcw, Shapes, Activity, Info, Eye, ZoomIn, ZoomOut, Scan, ArrowUpRight,
+  Layers, Copy, Scissors, ClipboardPaste, Trash2, Square, Minus, X
 } from 'lucide-react';
 import { useApp } from '../../context';
 import type { GeometryShape, GeometryState, TransformKind, TransformParams } from '../../types';
@@ -18,6 +19,11 @@ import { MathText } from '../../components/MathText';
 import { describeDirection, pointFromVector, vectorInfo } from '../../lib/vectors';
 import { NumberSlider } from '../../components/NumberSlider';
 import { InfoTip } from '../../components/InfoTip';
+import {
+  OBJECT_KIND_LABELS, boundsOfObjects, circleRadius as objectRadius, cloneObjects, findObjectAt, findVertexAt,
+  makeObject, normalizeRect, objectMetrics, objectOutlinePoints, objectsInRect, rectangleCorners, summarizeObjects,
+  translateObject, type GeoObject, type GeoObjectKind, type WorldRect
+} from '../../lib/geoObjects';
 
 const SNAP_STEP = 0.5;
 /** Safety limit only: the viewport (not the data) decides what is visible. */
@@ -30,7 +36,17 @@ const SHAPES: { id: GeometryShape; label: string; icon: typeof Triangle; hint: s
   { id: 'circle', label: 'دایره', icon: CircleIcon, hint: 'مرکز O را جابه‌جا کن یا P را روی دایره بلغزان' },
   { id: 'parallel', label: 'خط موازی', icon: Workflow, hint: 'خط AB و نقطه C؛ خط موازی از C می‌گذرد' },
   { id: 'perpendicular', label: 'خط عمود', icon: CornerDownLeft, hint: 'خط AB و نقطه C؛ خط عمود از C می‌گذرد' },
-  { id: 'vector', label: 'بردار', icon: ArrowUpRight, hint: 'نقطه‌های P و Q را بکش؛ بردار از P به Q است' }
+  { id: 'vector', label: 'بردار', icon: ArrowUpRight, hint: 'نقطه‌های P و Q را بکش؛ بردار از P به Q است' },
+  { id: 'multi', label: 'چند شکل با هم', icon: Layers, hint: 'چند شکل را هم‌زمان روی یک بوم بگذار، چند شکل را با هم انتخاب کن، جابه‌جا کن، کپی یا کات کن و حذف کن' }
+];
+
+/** Buttons that add one new object to the multi-shape board. */
+const ADD_OBJECTS: { kind: GeoObjectKind; label: string; icon: typeof Triangle }[] = [
+  { kind: 'triangle', label: 'مثلث', icon: Triangle },
+  { kind: 'rectangle', label: 'مستطیل', icon: Square },
+  { kind: 'circle', label: 'دایره', icon: CircleIcon },
+  { kind: 'segment', label: 'پاره‌خط', icon: Minus },
+  { kind: 'vector', label: 'بردار', icon: ArrowUpRight }
 ];
 
 const TRANSFORMS: { id: TransformKind; label: string }[] = [
@@ -135,6 +151,17 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   const [dragging, setDragging] = useState<DragKind | null>(null);
   const [transformT, setTransformT] = useState(0);
   const [transformPlaying, setTransformPlaying] = useState(false);
+  // ---------- multi-shape board: selection, clipboard, drag and marquee ----------
+  const [sel, setSel] = useState<string[]>([]);
+  const [clipboard, setClipboard] = useState<GeoObject[] | null>(null);
+  const [band, setBand] = useState<WorldRect | null>(null);
+  const multiRef = useRef<
+    | { mode: 'move'; start: Point; before: GeoObject[]; ids: string[] }
+    | { mode: 'vertex'; before: GeoObject[]; id: string; index: number }
+    | { mode: 'band'; start: Point }
+    | null
+  >(null);
+  const pasteCountRef = useRef(0);
 
   const F = (v: number, digits = 2) => {
     if (!Number.isFinite(v)) return '—';
@@ -193,6 +220,74 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   const tri = useMemo(() => triangleFromPoints(A, B, C), [A, B, C]);
   const degenerate = Math.abs(polygonSignedArea([A, B, C])) < 0.02;
 
+  // ---------- multi-shape board: several shapes together with multi-select, copy, cut, delete ----------
+  const objects: GeoObject[] = useMemo(() => geo.objects ?? [], [geo.objects]);
+  const selSet = useMemo(() => new Set(sel), [sel]);
+  const tolWorld = 12 / Math.max(0.0001, mapper.scale);
+  const setObjects = (next: GeoObject[], nextSel?: string[]) => {
+    setGeo({ objects: next });
+    if (nextSel) setSel(nextSel);
+  };
+  const newObjectId = (prefix = 'obj') => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const addObject = (kind: GeoObjectKind) => {
+    if (objects.length >= 40) { notify('حداکثر ۴۰ شکل روی یک بوم جا می‌گیرد؛ چند شکل را حذف کن.', 'info'); return; }
+    const center = fromPx(size.width / 2, size.height / 2);
+    const n = objects.length % 5;
+    const obj = makeObject(kind, newObjectId(), { x: center.x - 2.5 + n, y: center.y + 2 - n });
+    setObjects([...objects, obj], [obj.id]);
+  };
+  const toggleSelect = (id: string, additive = true) => {
+    setSel((cur) => (additive ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]));
+  };
+  const deleteSelected = (ids: string[] = sel) => {
+    if (!ids.length) return;
+    const drop = new Set(ids);
+    setObjects(objects.filter((o) => !drop.has(o.id)), sel.filter((id) => !drop.has(id)));
+    notify(ids.length === 1 ? 'شکل انتخاب‌شده حذف شد.' : `${ids.length} شکل انتخاب‌شده حذف شد.`, 'info');
+  };
+  const copySelected = (silent = false) => {
+    const picked = objects.filter((o) => selSet.has(o.id));
+    if (!picked.length) return;
+    setClipboard(picked);
+    pasteCountRef.current = 0;
+    if (!silent) notify(picked.length === 1 ? 'شکل انتخاب‌شده کپی شد. برای چسباندن، Ctrl+V بزن یا «چسباندن» را بزن.' : `${picked.length} شکل انتخاب‌شده کپی شد. برای چسباندن، Ctrl+V بزن یا «چسباندن» را بزن.`, 'info');
+  };
+  const pasteClipboard = () => {
+    if (!clipboard || !clipboard.length) return;
+    if (objects.length + clipboard.length > 40) { notify('حداکثر ۴۰ شکل روی یک بوم جا می‌گیرد.', 'info'); return; }
+    pasteCountRef.current += 1;
+    const off = 0.75 * pasteCountRef.current;
+    const stamp = newObjectId('paste');
+    const clones = cloneObjects(clipboard, off, -off, (i) => `${stamp}_${i}`);
+    setObjects([...objects, ...clones], clones.map((c) => c.id));
+  };
+  const cutSelected = () => {
+    if (!sel.length) return;
+    copySelected(true);
+    const drop = new Set(sel);
+    setObjects(objects.filter((o) => !drop.has(o.id)), []);
+    notify(sel.length === 1 ? 'شکل انتخاب‌شده کات شد. برای چسباندن، Ctrl+V بزن یا «چسباندن» را بزن.' : `${sel.length} شکل انتخاب‌شده کات شد. برای چسباندن، Ctrl+V بزن یا «چسباندن» را بزن.`, 'info');
+  };
+  const multiSummary = summarizeObjects(sel.length ? objects.filter((o) => selSet.has(o.id)) : objects);
+
+  useEffect(() => {
+    if (geo.shape !== 'multi') return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'c') { e.preventDefault(); copySelected(); }
+      else if (mod && key === 'x') { e.preventDefault(); cutSelected(); }
+      else if (mod && key === 'v') { e.preventDefault(); pasteClipboard(); }
+      else if (mod && key === 'a') { e.preventDefault(); setSel(objects.map((o) => o.id)); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { if (sel.length) { e.preventDefault(); deleteSelected(); } }
+      else if (e.key === 'Escape') setSel([]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   // Transform playback (linear steps of ~25ms; stops at t = 1).
   useEffect(() => {
     if (!transformPlaying) return;
@@ -204,6 +299,14 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   const changeShape = (shape: GeometryShape) => {
     dragRef.current = null;
     setDragging(null);
+    multiRef.current = null;
+    setBand(null);
+    if (shape === 'multi') {
+      setSel([]);
+      const pts = (geo.objects ?? []).flatMap(objectOutlinePoints);
+      update({ geometry: pts.length ? { ...geo, shape, view: fitGeoView(pts, size, 64) } : { ...geo, shape } });
+      return;
+    }
     if (shape === 'vector') {
       // Fit the vector and its two components into the current canvas size.
       const next = { ...geo, shape, view: fitGeoView([vecP, vecQ, { x: vecQ.x, y: vecP.y }], size, 64) };
@@ -232,6 +335,47 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
 
   const onSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (dragRef.current) return;
+    if (geo.shape === 'multi') {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (rect) {
+        const raw = fromPx(((e.clientX - rect.left) / rect.width) * size.width, ((e.clientY - rect.top) / rect.height) * size.height);
+        const current = state.geometry.objects ?? [];
+        const currentSel = new Set(sel);
+        const vertex = findVertexAt(current, raw, tolWorld * 1.5);
+        if (vertex) {
+          e.preventDefault();
+          setSel((cur) => (cur.includes(vertex.id) ? cur : [vertex.id]));
+          multiRef.current = { mode: 'vertex', before: current, id: vertex.id, index: vertex.index };
+          try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+          return;
+        }
+        const hit = findObjectAt(current, raw, tolWorld);
+        if (hit) {
+          e.preventDefault();
+          let nextSel: string[];
+          if (e.shiftKey) {
+            nextSel = currentSel.has(hit.id) ? sel.filter((id) => id !== hit.id) : [...sel, hit.id];
+            setSel(nextSel);
+            if (!nextSel.includes(hit.id)) return; // Shift-click on a selected shape removes it from the selection only.
+          } else {
+            nextSel = currentSel.has(hit.id) ? sel : [hit.id];
+            setSel(nextSel);
+          }
+          multiRef.current = { mode: 'move', start: raw, before: current, ids: nextSel };
+          try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+          return;
+        }
+        if (!e.shiftKey) {
+          // Dragging on empty canvas draws a selection rectangle (marquee) around several shapes.
+          e.preventDefault();
+          multiRef.current = { mode: 'band', start: raw };
+          setBand({ x1: raw.x, y1: raw.y, x2: raw.x, y2: raw.y });
+          setSel([]);
+          try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* optional */ }
+          return;
+        }
+      }
+    }
     // Starting on empty canvas or on a figure: drag pans the view. Points stop propagation.
     panRef.current = { sx: e.clientX, sy: e.clientY, view };
     setPanning(true);
@@ -239,6 +383,27 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   };
 
   const onSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const md = multiRef.current;
+    if (md) {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const raw = fromPx(((e.clientX - rect.left) / rect.width) * size.width, ((e.clientY - rect.top) / rect.height) * size.height);
+      if (md.mode === 'move') {
+        let dx = raw.x - md.start.x;
+        let dy = raw.y - md.start.y;
+        if (geo.snap) { dx = Math.round(dx / SNAP_STEP) * SNAP_STEP; dy = Math.round(dy / SNAP_STEP) * SNAP_STEP; }
+        const ids = new Set(md.ids);
+        setGeo({ objects: md.before.map((o) => (ids.has(o.id) ? translateObject(o, dx, dy) : o)) });
+      } else if (md.mode === 'vertex') {
+        const p = clampWorld(geo.snap ? snapPoint(raw, SNAP_STEP) : raw);
+        setGeo({ objects: md.before.map((o) => (o.id === md.id ? { ...o, points: o.points.map((q, i) => (i === md.index ? p : q)) } : o)) });
+      } else {
+        const r = normalizeRect(md.start, raw);
+        setBand(r);
+        setSel(objectsInRect(objects, r));
+      }
+      return;
+    }
     const pan = panRef.current;
     if (pan) {
       setView(panGeoView(pan.view, e.clientX - pan.sx, e.clientY - pan.sy));
@@ -286,6 +451,7 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
   };
 
   const endDrag = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (multiRef.current) { multiRef.current = null; setBand(null); }
     dragRef.current = null;
     panRef.current = null;
     setDragging(null);
@@ -434,6 +600,11 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
 
   const fitAll = () => {
     const points: Point[] = [];
+    if (geo.shape === 'multi') {
+      const pts = objects.flatMap(objectOutlinePoints);
+      if (pts.length) setView(fitGeoView(pts, size, 64));
+      return;
+    }
     if (geo.shape === 'vector') {
       points.push(vecP, vecQ, { x: vecQ.x, y: vecP.y });
     } else if (geo.shape === 'circle') {
@@ -720,6 +891,86 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
     );
   };
 
+  const renderMulti = () => (
+    <g className="geo-multi">
+      {objects.map((obj) => {
+        const selected = selSet.has(obj.id);
+        const cls = `multi-obj ${selected ? 'selected' : ''}`;
+        if (obj.kind === 'triangle') {
+          const q = obj.points.map(toPx);
+          const pts = q.map((p) => `${p.x},${p.y}`).join(' ');
+          return (
+            <g key={obj.id} className={cls}>
+              <polygon points={pts} className="multi-fill" />
+              <polyline points={pts} className="multi-stroke" />
+            </g>
+          );
+        }
+        if (obj.kind === 'rectangle') {
+          const q = rectangleCorners(obj).map(toPx);
+          return (
+            <g key={obj.id} className={cls}>
+              <polygon points={q.map((p) => `${p.x},${p.y}`).join(' ')} className="multi-shape-rect" />
+            </g>
+          );
+        }
+        if (obj.kind === 'circle') {
+          const c = toPx(obj.points[0]);
+          const edge = toPx(obj.points[1]);
+          const r = objectRadius(obj) * mapper.scale;
+          return (
+            <g key={obj.id} className={cls}>
+              <circle cx={c.x} cy={c.y} r={r} className="multi-shape-rect" />
+              <line x1={c.x} y1={c.y} x2={edge.x} y2={edge.y} className="multi-radius" />
+              <circle cx={c.x} cy={c.y} r={3.5} className="multi-center" />
+            </g>
+          );
+        }
+        const p = toPx(obj.points[0]);
+        const q = toPx(obj.points[1]);
+        if (obj.kind === 'vector') {
+          const dxPx = q.x - p.x;
+          const dyPx = q.y - p.y;
+          const lenPx = Math.hypot(dxPx, dyPx);
+          const ux = lenPx > 1e-6 ? dxPx / lenPx : 0;
+          const uy = lenPx > 1e-6 ? dyPx / lenPx : 0;
+          const head = 14;
+          const base = { x: q.x - ux * head, y: q.y - uy * head };
+          const nx = -uy;
+          const ny = ux;
+          return (
+            <g key={obj.id} className={cls}>
+              <line x1={p.x} y1={p.y} x2={lenPx > 4 ? base.x : q.x} y2={lenPx > 4 ? base.y : q.y} className="multi-stroke" />
+              {lenPx > 4 && <polygon points={`${q.x},${q.y} ${base.x + nx * 7},${base.y + ny * 7} ${base.x - nx * 7},${base.y - ny * 7}`} className="multi-head" />}
+            </g>
+          );
+        }
+        return <g key={obj.id} className={cls}><line x1={p.x} y1={p.y} x2={q.x} y2={q.y} className="multi-stroke" /></g>;
+      })}
+      {objects.filter((o) => selSet.has(o.id)).map((obj) => {
+        const b = boundsOfObjects([obj]);
+        if (!b) return null;
+        const a = toPx({ x: b.x1, y: b.y1 });
+        const c = toPx({ x: b.x2, y: b.y2 });
+        return (
+          <rect key={`${obj.id}-box`} x={Math.min(a.x, c.x) - 7} y={Math.min(a.y, c.y) - 7}
+            width={Math.abs(c.x - a.x) + 14} height={Math.abs(c.y - a.y) + 14} className="multi-box" rx={6} />
+        );
+      })}
+      {objects.filter((o) => selSet.has(o.id)).flatMap((obj) =>
+        obj.points.map((pt, i) => {
+          const pos = toPx(pt);
+          return <circle key={`${obj.id}-v${i}`} cx={pos.x} cy={pos.y} r={6.5} className="multi-vertex" />;
+        })
+      )}
+      {band && (() => {
+        const a = toPx({ x: band.x1, y: band.y2 });
+        const b = toPx({ x: band.x2, y: band.y1 });
+        return <rect x={Math.min(a.x, b.x)} y={Math.min(a.y, b.y)} width={Math.abs(b.x - a.x)} height={Math.abs(b.y - a.y)} className="multi-band" rx={4} />;
+      })()}
+    </g>
+  );
+
   return (
     <div className={`tab-panel geo-tab ${embedded ? 'embedded' : ''}`}>
       {!embedded && (
@@ -748,6 +999,18 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
           <label className="check-chip"><input type="checkbox" checked={geo.snap} onChange={(e) => setGeo({ snap: e.target.checked })} /><Magnet size={15} /> چسبیدن به شبکه ۰٫۵</label>
         </div>
       </section>
+
+      {geo.shape === 'multi' && (
+        <section className="card multi-add-bar" aria-label="افزودن شکل به بوم">
+          <span className="multi-add-label"><Layers size={16} /> افزودن شکل:</span>
+          {ADD_OBJECTS.map(({ kind, label, icon: Icon }) => (
+            <button key={kind} type="button" className="btn btn-ghost btn-sm" onClick={() => addObject(kind)}>
+              <Icon size={15} /> {label}
+            </button>
+          ))}
+          <span className="hint-text multi-add-hint">هر شکل با اندازه و جای دلخواه به بوم اضافه می‌شود؛ چند شکل را می‌توانی هم‌زمان نگه داری و جابه‌جا کنی.</span>
+        </section>
+      )}
 
       <div className="geo-layout">
         <section className="card geo-canvas-card">
@@ -797,6 +1060,7 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
               {geo.shape === 'parallel' && renderParallel()}
               {geo.shape === 'perpendicular' && renderPerpendicular()}
               {geo.shape === 'vector' && renderVector()}
+              {geo.shape === 'multi' && renderMulti()}
             </svg>
           </div>
           {geo.shape === 'triangle' && degenerate && (
@@ -1029,6 +1293,71 @@ export function GeometryTab({ embedded = false }: GeometryTabProps = {}) {
           )}
           {geo.shape === 'perpendicular' && !perpInfo && (
             <section className="card"><div className="warning-banner"><Info size={17} /><span>نقاط A و B یکی هستند؛ برای ساختن خط، آن‌ها را از هم جدا کن.</span></div></section>
+          )}
+          {geo.shape === 'multi' && (
+            <>
+              <section className="card measure-card multi-panel">
+                <div className="card-title-row">
+                  <h2><Layers size={18} /> چند شکل با هم</h2>
+                  <span className="badge badge-ok">{F(sel.length, 0)} از {F(objects.length, 0)} انتخاب شده</span>
+                </div>
+                <div className="multi-actions" role="toolbar" aria-label="عمل‌های شکل‌های انتخاب‌شده">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSel(objects.map((o) => o.id))} disabled={!objects.length}>
+                    انتخاب همه
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSel([])} disabled={!sel.length}>
+                    <X size={15} /> لغو انتخاب
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => copySelected()} disabled={!sel.length}>
+                    <Copy size={15} /> کپی
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={cutSelected} disabled={!sel.length}>
+                    <Scissors size={15} /> کات
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={pasteClipboard} disabled={!clipboard || !clipboard.length}>
+                    <ClipboardPaste size={15} /> چسباندن
+                  </button>
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => deleteSelected()} disabled={!sel.length}>
+                    <Trash2 size={15} /> حذف انتخاب
+                  </button>
+                </div>
+                <div className="measure-grid">
+                  <div><span>شکل‌های روی بوم</span><strong>{F(objects.length, 0)}</strong></div>
+                  <div><span>شکل‌های انتخاب‌شده</span><strong>{F(sel.length, 0)}</strong></div>
+                  <div><span>مجموع مساحت‌ها</span><strong>{F(multiSummary.area)}</strong></div>
+                  <div><span>مجموع محیط‌ها و طول‌ها</span><strong>{F(multiSummary.perimeter)}</strong></div>
+                </div>
+                <p className="hint-text">
+                  برای انتخاب چند شکل با هم، روی پس‌زمینه بکش تا کادر انتخاب رسم شود، یا با نگه داشتن Shift روی شکل‌ها بزن.
+                  برای جابه‌جایی، شکل‌های انتخاب‌شده را بکش؛ برای تغییر رأس‌ها، نقطه‌های آبی را بکش.
+                  کلیدها: <span dir="ltr">Ctrl+C</span> کپی، <span dir="ltr">Ctrl+X</span> کات، <span dir="ltr">Ctrl+V</span> چسباندن، <span dir="ltr">Delete</span> حذف، <span dir="ltr">Esc</span> لغو انتخاب.
+                  برای جابه‌جایی نمای بوم، Shift را نگه دار و پس‌زمینه را بکش.
+                </p>
+              </section>
+              <section className="card">
+                <div className="card-title-row"><h3>فهرست شکل‌ها</h3><span className="badge badge-neutral">{F(objects.length, 0)} شکل</span></div>
+                {objects.length === 0 ? (
+                  <p className="hint-text">هنوز شکلی روی بوم نیست. از نوار «افزودن شکل» بالای بوم، مثلث، مستطیل، دایره، پاره‌خط یا بردار اضافه کن.</p>
+                ) : (
+                  <div className="multi-list">
+                    {objects.map((obj, i) => (
+                      <div key={obj.id} className={`multi-list-row ${selSet.has(obj.id) ? 'active' : ''}`}>
+                        <label className="multi-list-check">
+                          <input type="checkbox" checked={selSet.has(obj.id)} onChange={() => toggleSelect(obj.id, true)} aria-label={`انتخاب ${OBJECT_KIND_LABELS[obj.kind]} ${F(i + 1, 0)}`} />
+                          <span>{OBJECT_KIND_LABELS[obj.kind]} {F(i + 1, 0)}</span>
+                        </label>
+                        <span className="hint-text multi-list-meta">
+                          {obj.kind === 'rectangle' ? 'مستطیل' : obj.kind === 'circle' ? `شعاع ${F(objectRadius(obj), 2)}` : obj.kind === 'vector' ? `بردار (${F(obj.points[1].x - obj.points[0].x, 1)}، ${F(obj.points[1].y - obj.points[0].y, 1)})` : obj.kind === 'segment' ? `طول ${F(objectMetrics(obj).perimeter, 2)}` : `مساحت ${F(objectMetrics(obj).area ?? 0, 2)}`}
+                        </span>
+                        <button type="button" className="icon-btn icon-btn-bordered" onClick={() => deleteSelected([obj.id])} title="حذف این شکل" aria-label={`حذف ${OBJECT_KIND_LABELS[obj.kind]} ${F(i + 1, 0)}`}>
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
           )}
           <details className="card tips-card geo-tips">
             <summary><Info size={17} /> راهنمای آزمایش</summary>

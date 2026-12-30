@@ -85,7 +85,8 @@ export function createDefaultState(): AppState {
       showMidpoints: false,
       showBisector: false,
       view: { ...DEFAULT_GEO_VIEW },
-      gridStep: 'auto'
+      gridStep: 'auto',
+      objects: []
     },
     graph: {
       functions: [
@@ -152,7 +153,10 @@ export function hydrateState(raw: unknown): AppState {
       },
       transformParams: { ...DEFAULT_TRANSFORM_PARAMS, ...(data.geometry?.transformParams ?? {}) },
       view: clampGeoView(data.geometry?.view ? { ...DEFAULT_GEO_VIEW, ...data.geometry.view } : { ...DEFAULT_GEO_VIEW }),
-      gridStep: typeof data.geometry?.gridStep === 'number' && data.geometry.gridStep > 0 ? data.geometry.gridStep : 'auto'
+      gridStep: typeof data.geometry?.gridStep === 'number' && data.geometry.gridStep > 0 ? data.geometry.gridStep : 'auto',
+      objects: Array.isArray(data.geometry?.objects)
+        ? data.geometry!.objects.filter((o) => o && typeof o.id === 'string' && Array.isArray(o.points) && o.points.length >= 2).map((o) => ({ id: o.id, kind: o.kind, points: o.points.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 })) }))
+        : []
     },
     graph: {
       ...base.graph, ...(data.graph ?? {}),
