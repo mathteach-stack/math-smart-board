@@ -51,18 +51,33 @@ function buildEquationScene(solution: Solution, persian: boolean): SceneDef {
   const content = (index: number) => {
     const step = solution.steps[index];
     if (!step) return null;
-    const parts = step.equation && step.equation.split('=').length === 2 ? step.equation.split('=') : null;
-    if (parts && parts[0].trim() && parts[1].trim()) {
+    // Textbook-style algebraic step: equation, the same operation under both parts, then the result.
+    if (step.from !== undefined && step.withOp !== undefined && step.to !== undefined && step.leftOp && step.rightOp) {
       return (
-        <div className="anim-pan-row">
-          <div className="anim-pan left"><span>طرف چپ</span><MathText expr={parts[0].trim()} block /></div>
-          <div className="anim-eq-sign">=</div>
-          <div className="anim-pan right"><span>طرف راست</span><MathText expr={parts[1].trim()} block /></div>
+        <div className="anim-eq-algebra" key={`eq-step-${index}`}>
+          <div className="anim-eq-line from"><MathText tex={step.fromTex ?? step.tex} block /></div>
+          <div className="anim-op-row">
+            <span className="anim-op-chip">{step.leftOp}</span>
+            <span className="anim-op-word">{step.operation}</span>
+            <span className="anim-op-chip">{step.rightOp}</span>
+          </div>
+          <div className="anim-eq-line with-op"><MathText tex={step.withOpTex ?? step.tex} block /></div>
+          <div className="anim-eq-arrow" aria-hidden="true">↓</div>
+          <div className="anim-eq-line to"><MathText tex={step.tex} block /></div>
+        </div>
+      );
+    }
+    if (step.from && step.from !== step.equation) {
+      return (
+        <div className="anim-eq-algebra" key={`eq-step-${index}`}>
+          <div className="anim-eq-line from"><MathText tex={step.fromTex ?? step.tex} block /></div>
+          <div className="anim-eq-arrow" aria-hidden="true">↓</div>
+          <div className="anim-eq-line to"><MathText tex={step.tex} block /></div>
         </div>
       );
     }
     return (
-      <div className="anim-formula-layer">
+      <div className="anim-eq-line to single" key={`eq-step-${index}`}>
         <MathText tex={step.tex} block />
       </div>
     );
@@ -71,7 +86,7 @@ function buildEquationScene(solution: Solution, persian: boolean): SceneDef {
   return {
     key: `equation:${solution.original}:${solution.steps.length}`,
     title: 'موازنه معادله',
-    subtitle: `معادله ${solution.original} — هر عملیات روی هر دو طرف انجام می‌شود تا تعادل حفظ شود.`,
+    subtitle: `معادله ${solution.original} — هر عملیات روی هر دو قسمت معادله انجام می‌شود تا تعادل حفظ شود.`,
     duration: 1700,
     steps,
     render: (pr) => {

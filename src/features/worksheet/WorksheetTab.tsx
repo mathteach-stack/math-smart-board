@@ -8,8 +8,9 @@ import type { Grade, QuestionType, Worksheet, WorksheetQuestion } from '../../ty
 import { uid } from '../../lib/defaults';
 import { BRAND_ICON_URL } from '../../lib/brand';
 import {
-  GRADE_LABELS, QUESTION_TYPE_LABELS, SUBJECTS, checkAnswer, generateQuestions
+  GRADE_LABELS, QUESTION_TYPE_LABELS, SUBJECTS, checkAnswer, countBankQuestions, generateQuestions
 } from '../../lib/worksheetGen';
+import { TEXTBOOKS } from '../../data/textbook';
 
 type ViewMode = 'edit' | 'preview';
 type ResponseMap = Record<string, string>;
@@ -34,6 +35,7 @@ export function WorksheetTab() {
 
   const [mode, setMode] = useState<ViewMode>(isStudent ? 'preview' : 'edit');
   const [generateCount, setGenerateCount] = useState(5);
+  const [genBook, setGenBook] = useState('all');
   const [responses, setResponses] = useState<ResponseMap>({});
   const [reviewed, setReviewed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -58,14 +60,29 @@ export function WorksheetTab() {
     notify(`یک سؤال ${QUESTION_TYPE_LABELS[type]} اضافه شد.`, 'success');
   };
 
+  const bookOptions = useMemo(() => TEXTBOOKS.filter((b) => b.grade === Number(worksheet.grade)), [worksheet.grade]);
+  const availableCount = useMemo(
+    () => countBankQuestions(worksheet.grade, worksheet.subject, { bookId: genBook }),
+    [worksheet.grade, worksheet.subject, genBook]
+  );
+
   const addGenerated = () => {
-    const created = generateQuestions(worksheet.grade, worksheet.subject, generateCount);
-    if (!created.length) { notify('برای این مبحث سؤالی در بانک نیست.', 'info'); return; }
+    const requested = generateCount === 0 ? 0 : generateCount;
+    const created = generateQuestions(worksheet.grade, worksheet.subject, requested, {
+      bookId: genBook,
+      excludePrompts: worksheet.questions.map((q) => q.prompt)
+    });
+    if (!created.length) {
+      notify(availableCount === 0
+        ? 'برای این کتاب، پایه و مبحث پرسشی در بانک نیست. کتاب یا مبحث را عوض کن.'
+        : 'همهٔ پرسش‌های این بخش از قبل در کاربرگ هستند.', 'info');
+      return;
+    }
     setWorksheet({ questions: [...worksheet.questions, ...created] });
-    if (created.length < generateCount) {
-      notify(`${F(created.length)} سؤال از بانک این مبحث پیدا شد و اضافه شد. برای سؤال بیشتر، مبحث را «همه مباحث» بگذار یا سؤال دستی بساز.`, 'info');
+    if (requested > 0 && created.length < requested) {
+      notify(`${F(created.length)} پرسش پیدا شد و اضافه شد. پرسش تکراری دوباره اضافه نشد؛ برای پرسش بیشتر کتاب یا مبحث را «همه» بگذار.`, 'info');
     } else {
-      notify(`${F(created.length)} سؤال برای ${GRADE_LABELS[worksheet.grade]} تولید و اضافه شد.`, 'success');
+      notify(`${F(created.length)} پرسش از کتاب‌های درسی ${GRADE_LABELS[worksheet.grade]} اضافه شد.`, 'success');
     }
   };
 
@@ -159,6 +176,7 @@ export function WorksheetTab() {
           {TYPE_ORDER.map((t) => <option key={t} value={t}>{QUESTION_TYPE_LABELS[t]}</option>)}
         </select>
         <span className="badge badge-neutral">{QUESTION_TYPE_LABELS[q.type]}</span>
+        {q.source && <span className="badge badge-neutral">{q.source}</span>}
         <div className="spacer" />
         <button type="button" className="mini-icon" onClick={() => moveQuestion(q.id, -1)} disabled={index === 0} title="بالا بردن سؤال" aria-label="بالا بردن سؤال"><ChevronUp size={17} /></button>
         <button type="button" className="mini-icon" onClick={() => moveQuestion(q.id, 1)} disabled={index === total - 1} title="پایین آوردن سؤال" aria-label="پایین آوردن سؤال"><ChevronDown size={17} /></button>
@@ -241,6 +259,7 @@ export function WorksheetTab() {
           <span className="sheet-q-number">{F(index + 1)}</span>
           <span>{q.prompt}</span>
           <span className="sheet-q-type">{QUESTION_TYPE_LABELS[q.type]}</span>
+          {q.source && <span className="sheet-q-source">{q.source}</span>}
         </div>
 
         {q.type === 'mcq' && (
@@ -292,7 +311,7 @@ export function WorksheetTab() {
       <div className="page-heading no-print">
         <div>
           <h1>کاربرگ و آزمون</h1>
-          <p>از بانک سؤال آماده استفاده کن یا سؤال‌های چهارگزینه‌ای، درست/نادرست، جای خالی و تشریحی بساز؛ دانش‌آموز می‌تواند همان‌جا پاسخ دهد.</p>
+          <p>بانک سؤال از همهٔ پرسش‌های کتاب‌های درسی این پایه (کتاب اصلی و تکمیلی) و بانک مکمل ساخته شده است. کتاب و مبحث را انتخاب کن یا سؤال چهارگزینه‌ای، درست/نادرست، جای خالی و تشریحی بساز؛ دانش‌آموز می‌تواند همان‌جا پاسخ دهد.</p>
         </div>
         <div className="heading-stats">
           <span><ListChecks size={16} /> چهار نوع سؤال</span>
@@ -324,7 +343,7 @@ export function WorksheetTab() {
               </label>
               <label className="field-label">
                 <span>پایه تحصیلی</span>
-                <select className="input" value={worksheet.grade} onChange={(e) => setWorksheet({ grade: e.target.value as Grade })}>
+                <select className="input" value={worksheet.grade} onChange={(e) => { setWorksheet({ grade: e.target.value as Grade }); setGenBook('all'); }}>
                   {(['7', '8', '9'] as Grade[]).map((g) => <option key={g} value={g}>{GRADE_LABELS[g]}</option>)}
                 </select>
               </label>
@@ -350,20 +369,32 @@ export function WorksheetTab() {
           </section>
 
           <section className="card generator-card">
-            <div className="card-title-row"><h2><Sparkles size={19} /> تولید سؤال از بانک محلی</h2><span className="badge badge-ok">بدون اینترنت</span></div>
-            <p className="hint-text">بانک سؤال برای هر پایه و مبحث آماده است. سؤال‌های تولیدشده به انتهای کاربرگ اضافه می‌شوند و می‌توانی متن، گزینه‌ها و پاسخ آن‌ها را ویرایش کنی.</p>
+            <div className="card-title-row"><h2><Sparkles size={19} /> تولید سؤال از بانک کتاب‌های درسی</h2><span className="badge badge-ok">بدون اینترنت</span></div>
+            <p className="hint-text">همهٔ پرسش‌های کتاب‌های درسی این پایه (کتاب اصلی و تکمیلی) همراه بانک مکمل در دسترس‌اند. کتاب، مبحث و تعداد را انتخاب کن؛ برای افزودن همهٔ پرسش‌ها تعداد را «همه» بگذار. سؤال‌های اضافه‌شده را می‌توانی ویرایش کنی و پرسش تکراری دوباره اضافه نمی‌شود.</p>
             <div className="generator-row">
               <div className="generator-info">
                 <span className="dims-chip">پایه: <strong>{GRADE_LABELS[worksheet.grade]}</strong></span>
                 <span className="dims-chip">مبحث: <strong>{worksheet.subject}</strong></span>
+                <span className="dims-chip">پرسش موجود: <strong>{F(availableCount)}</strong></span>
               </div>
+              <label className="inline-count">
+                <span>کتاب</span>
+                <select className="input input-sm" value={genBook} onChange={(e) => setGenBook(e.target.value)} aria-label="کتاب منبع پرسش‌ها">
+                  <option value="all">همهٔ کتاب‌های درسی این پایه</option>
+                  {bookOptions.map((b) => (
+                    <option key={b.id} value={b.id}>{b.shortTitle}{b.kind === 'enrichment' ? ' (تکمیلی)' : ''}</option>
+                  ))}
+                  <option value="legacy">بانک مکمل</option>
+                </select>
+              </label>
               <label className="inline-count">
                 <span>تعداد</span>
                 <select className="input input-sm" value={generateCount} onChange={(e) => setGenerateCount(Number(e.target.value))}>
                   {[2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{F(n)}</option>)}
+                  <option value={0}>همه ({F(availableCount)})</option>
                 </select>
               </label>
-              <button type="button" className="btn btn-primary" onClick={addGenerated}><Sparkles size={17} /> افزودن سؤال‌های تولیدشده</button>
+              <button type="button" className="btn btn-primary" onClick={addGenerated}><Sparkles size={17} /> افزودن سؤال‌های انتخاب‌شده</button>
             </div>
           </section>
 

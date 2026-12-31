@@ -240,8 +240,8 @@ function finishLinear(
   if (Math.abs(bL) > EPS) {
     const newBR = bR - bL;
     const note = bL > 0
-      ? `عدد ${coeffText(bL)} را از هر دو کفه ترازو کم می‌کنیم تا در طرف چپ فقط جمله متغیر بماند.`
-      : `عدد ${coeffText(Math.abs(bL))} را به هر دو کفه ترازو اضافه می‌کنیم تا در طرف چپ فقط جمله متغیر بماند.`;
+      ? `عدد ${coeffText(bL)} را از هر دو کفه ترازو کم می‌کنیم تا فقط جملهٔ متغیر بماند.`
+      : `عدد ${coeffText(Math.abs(bL))} را به هر دو کفه ترازو اضافه می‌کنیم تا فقط جملهٔ متغیر بماند.`;
     steps.push(step('حذف عدد ثابت', note, [0, aL], [newBR, aR], 'constants', variable));
     bL = 0;
     bR = newBR;
@@ -283,7 +283,7 @@ function finishLinear(
   const leftValue = evaluateSafe(rawLeft, variable, root);
   const rightValue = evaluateSafe(rawRight, variable, root);
   const checkNote = leftValue !== null && rightValue !== null
-    ? `با جای‌گذاری ${variable} = ${coeffText(root)}: طرف چپ = ${coeffText(leftValue)} و طرف راست = ${coeffText(rightValue)}؛ دو طرف برابرند.`
+    ? `با جای‌گذاری ${variable} = ${coeffText(root)}، مقدار دو سمت معادله ${coeffText(leftValue)} و ${coeffText(rightValue)} می‌شود؛ دو کفه برابرند.`
     : 'با جای‌گذاری جواب در معادله اصلی می‌توان درستی آن را بررسی کرد.';
   steps.push({
     title: 'جواب معادله', note: checkNote, kind: 'answer',

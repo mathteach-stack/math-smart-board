@@ -200,6 +200,8 @@ export interface WorksheetQuestion {
   alternatives?: string[];
   hint?: string;
   explanation?: string;
+  /** Book/chapter the question comes from, when it was taken from a textbook. */
+  source?: string;
 }
 
 export interface Worksheet {

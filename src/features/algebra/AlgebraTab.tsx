@@ -25,15 +25,42 @@ const PRESETS: Preset[] = [
 ];
 
 const KIND_LABELS: Record<string, string> = {
-  original: 'شروع', moveConstant: 'حذف ثابت', moveVariable: 'جمع‌آوری متغیر', divide: 'تقسیم',
+  original: 'شروع', moveConstant: 'حذف ثابت', moveVariable: 'جمع‌آوری متغیر', multiply: 'ضرب در مخرج', divide: 'تقسیم',
   answer: 'جواب', standard: 'شکل استاندارد', discriminant: 'مبیّن', formula: 'فرمول ریشه‌ها', simplify: 'ساده‌سازی'
 };
 
-function splitSides(step: SolutionStep): [string, string] | null {
-  if (!step.equation || step.equation.split('=').length !== 2) return null;
-  const [left, right] = step.equation.split('=');
-  if (!left.trim() || !right.trim()) return null;
-  return [left.trim(), right.trim()];
+/** One solution step: equation, operation on both parts and the result equation. */
+function StepStage({ step, index }: { step: SolutionStep; index: number }) {
+  const hasOp = Boolean(step.from && step.withOp && step.to && step.leftOp && step.rightOp);
+  if (hasOp) {
+    return (
+      <div className="alg-step-stage" key={`stage-${index}`}>
+        <div className="alg-step-line from" key={`from-${index}`}><MathText tex={step.fromTex ?? step.tex} block /></div>
+        <div className="alg-op-row">
+          <span className="alg-op-chip">{step.leftOp}</span>
+          <span className="alg-op-word">{step.operation}</span>
+          <span className="alg-op-chip">{step.rightOp}</span>
+        </div>
+        <div className="alg-step-line with-op" key={`with-${index}`}><MathText tex={step.withOpTex ?? step.tex} block /></div>
+        <div className="alg-step-arrow" aria-hidden="true">↓</div>
+        <div className="alg-step-line result" key={`to-${index}`}><MathText tex={step.tex} block /></div>
+      </div>
+    );
+  }
+  if (step.from && step.from !== step.equation) {
+    return (
+      <div className="alg-step-stage" key={`stage-${index}`}>
+        <div className="alg-step-line from"><MathText tex={step.fromTex ?? step.tex} block /></div>
+        <div className="alg-step-arrow" aria-hidden="true">↓</div>
+        <div className="alg-step-line result"><MathText tex={step.tex} block /></div>
+      </div>
+    );
+  }
+  return (
+    <div className="alg-step-stage plain" key={`stage-${index}`}>
+      <div className="alg-step-line result"><MathText tex={step.tex} block /></div>
+    </div>
+  );
 }
 
 export function AlgebraTab() {
@@ -58,7 +85,6 @@ export function AlgebraTab() {
   }, [playing, stepIndex, solution]);
 
   const step = solution?.steps[Math.min(stepIndex, (solution?.steps.length ?? 1) - 1)];
-  const sides = step ? splitSides(step) : null;
   const isLast = Boolean(solution && stepIndex >= solution.steps.length - 1);
 
   const solve = () => {
@@ -111,7 +137,7 @@ export function AlgebraTab() {
       <div className="page-heading">
         <div>
           <h1>جبر و معادله</h1>
-          <p>معادله خطی یا درجه دوم را وارد کن و ببین هر عملیات چگونه دو طرف ترازو را متعادل نگه می‌دارد.</p>
+          <p>معادله خطی یا درجه دوم را وارد کن و حل آن را مثل کتاب درسی، مرحله‌به‌مرحله و جبری ببین: هر عملیات روی هر دو قسمت معادله نوشته می‌شود.</p>
         </div>
         <div className="heading-stats">
           <span><CheckCircle2 size={16} /> حل مرحله‌به‌مرحله</span>
@@ -128,9 +154,9 @@ export function AlgebraTab() {
             </div>
             <div className="equation-input-row">
               <div className="equation-side">
-                <label htmlFor="alg-left">طرف چپ</label>
                 <input
                   id="alg-left" className="input math-input" dir="ltr" value={algebra.left} spellCheck={false}
+                  aria-label="عبارت اول معادله"
                   onChange={(e) => changeSide('left', e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') solve(); }}
                   placeholder="2x + 3"
@@ -139,9 +165,9 @@ export function AlgebraTab() {
               </div>
               <div className="equals-sign" aria-hidden="true">=</div>
               <div className="equation-side">
-                <label htmlFor="alg-right">طرف راست</label>
                 <input
                   id="alg-right" className="input math-input" dir="ltr" value={algebra.right} spellCheck={false}
+                  aria-label="عبارت دوم معادله"
                   onChange={(e) => changeSide('right', e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') solve(); }}
                   placeholder="11"
@@ -187,28 +213,8 @@ export function AlgebraTab() {
                 ))}
               </div>
 
-              <div className="balance-stage">
-                <div className="balance-beam" key={`beam-${stepIndex}`}>
-                  <div className="beam-bar" />
-                  <div className="beam-pivot"><Scale size={22} /></div>
-                </div>
-                {sides ? (
-                  <div className="balance-sides" key={`sides-${stepIndex}`}>
-                    <div className="balance-pan left-pan">
-                      <span className="pan-label">طرف چپ</span>
-                      <MathText expr={sides[0]} block />
-                    </div>
-                    <div className="balance-eq">=</div>
-                    <div className="balance-pan right-pan">
-                      <span className="pan-label">طرف راست</span>
-                      <MathText expr={sides[1]} block />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="balance-formula" key={`formula-${stepIndex}`}>
-                    <MathText tex={step.tex} block />
-                  </div>
-                )}
+              <div className="balance-stage alg-stage">
+                <StepStage step={step} index={stepIndex} />
                 <p className="balance-caption" key={`caption-${stepIndex}`}>
                   <CheckCircle2 size={16} /> {step.note}
                 </p>
@@ -254,7 +260,7 @@ export function AlgebraTab() {
               <div className="empty-state">
                 <div className="empty-icon"><Scale size={28} /></div>
                 <strong>آماده حل معادله</strong>
-                <span>معادله را بنویس و «حل معادله» را بزن. هر مرحله، دو طرف را متعادل نگه می‌دارد و تغییر را نشان می‌دهد.</span>
+                <span>معادله را بنویس و «حل معادله» را بزن. هر مرحله به شکل جبری کتاب نشان می‌دهد از هر دو قسمت چه عددی کم، اضافه، ضرب یا تقسیم می‌شود.</span>
               </div>
             </section>
           )}
@@ -278,6 +284,7 @@ export function AlgebraTab() {
             <p>{alternativeNote || 'هر عملیات ریاضی را که روی یک طرف معادله انجام دهی، باید دقیقاً روی طرف دیگر هم انجام دهی تا تساوی حفظ شود.'}</p>
             <ul className="tips-list">
               <li>با «مرحله بعد» و «مرحله قبل» می‌توانی کلاس را قدم‌به‌قدم همراه کنی.</li>
+              <li>در هر مرحله، عملیات روی هر دو قسمت معادله نوشته می‌شود؛ مثل کتاب درسی، اول پرانتز را باز کن و بعد عددها و متغیرها را جمع کن.</li>
               <li>در حالت دانش‌آموز، جواب نهایی تا رسیدن به آخرین مرحله نمایش داده نمی‌شود.</li>
               <li>برای بررسی پاسخ دانش‌آموز، از دستیار هوشمند عبارت «بررسی پاسخ: معادله ، مقدار» را استفاده کن.</li>
             </ul>

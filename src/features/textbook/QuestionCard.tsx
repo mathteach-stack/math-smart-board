@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronUp, Lightbulb, ListChecks, PlusCircle, XCircle } from 'lucide-react';
 import type { TBItem } from '../../data/textbook';
-import type { QuestionType, WorksheetQuestion } from '../../types';
-import { checkAnswer } from '../../lib/worksheetGen';
+import type { WorksheetQuestion } from '../../types';
+import { checkAnswer, worksheetQuestionFromItem } from '../../lib/worksheetGen';
 import { uid } from '../../lib/defaults';
 import { toPersianDigits } from '../../lib/digits';
 import { MathText } from '../../components/MathText';
@@ -10,17 +10,7 @@ import { useApp } from '../../context';
 
 /** Convert a textbook-library question into a worksheet question. */
 export function worksheetQuestionFrom(item: TBItem): WorksheetQuestion {
-  const type: QuestionType = item.qtype === 'mcq' ? 'mcq' : item.qtype === 'truefalse' ? 'truefalse' : 'blank';
-  const steps = [...(item.solution ?? []), item.mistake ? `اشتباه رایج: ${item.mistake}` : ''].filter(Boolean);
-  return {
-    id: uid('q'), type,
-    prompt: item.body ?? item.title,
-    options: type === 'mcq' ? [...(item.options ?? [])] : [],
-    answer: item.answer ?? '',
-    alternatives: [...(item.alt ?? [])],
-    hint: item.hint ?? '',
-    explanation: steps.join('\n')
-  };
+  return worksheetQuestionFromItem(item, uid('q'));
 }
 
 export function QuestionCard({ item }: { item: TBItem }) {

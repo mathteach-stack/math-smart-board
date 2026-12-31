@@ -1,6 +1,7 @@
 import * as math from 'mathjs';
 import type { MathNode } from 'mathjs';
 import { expressionToTex, formatValue, mathErrorMessage, normalizeMath, parseMath, rationalString, valueToTex } from './coreMath';
+import { toPersianDigits } from './digits';
 
 export interface SolutionStep {
   title: string;
@@ -8,6 +9,19 @@ export interface SolutionStep {
   tex: string;
   equation: string;
   kind: string;
+  /** Equation before the operation (operation steps and simplification). */
+  from?: string;
+  fromTex?: string;
+  /** The same equation with the operation written on both sides, e.g. 2x + 3 - 3 = 11 - 3. */
+  withOp?: string;
+  withOpTex?: string;
+  /** Operation written under the left part and the right part, e.g. «− ۳». */
+  leftOp?: string;
+  rightOp?: string;
+  /** The operation in Persian words, e.g. «از هر دو سمت ۳ کم می‌کنیم». */
+  operation?: string;
+  /** Equation after the operation (same as `equation`). */
+  to?: string;
 }
 
 export interface Solution {
@@ -162,7 +176,7 @@ export function splitEquation(input: string): [string, string] {
   const text = input.trim();
   const parts = text.split('=');
   if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
-    throw new Error('معادله را به شکل «طرف چپ = طرف راست» بنویسید. برای نمونه: 2x + 3 = 11');
+    throw new Error('معادله را به شکل «عبارت اول = عبارت دوم» بنویسید. برای نمونه: 2x + 3 = 11');
   }
   return [parts[0].trim(), parts[1].trim()];
 }
@@ -208,13 +222,78 @@ export function linearToString(a: number, b: number, variable = 'x'): string {
   return polyToString([b, a], variable);
 }
 
+/** Text of one term with a rational coefficient in classroom notation: 2x, x/2, 2x/3, 5. */
+function termText(coefAbs: number, variable: string, power: number): string {
+  const rational = rationalString(coefAbs, 100000, 1e-9) ?? coeffText(coefAbs);
+  if (power === 0) return rational;
+  const [pStr, qStr] = rational.split('/');
+  const p = Math.abs(Number(pStr));
+  const q = qStr ? Number(qStr) : 1;
+  const varPart = power === 1 ? variable : `${variable}^${power}`;
+  if (p === 1 && q === 1) return varPart;
+  if (p === 1) return `${varPart}/${q}`;
+  if (q === 1) return `${p}${varPart}`;
+  return `${p}${varPart}/${q}`;
+}
+
+/** Polynomial in classroom notation (2x + 3, x/2 − 1) used by the algebraic steps. */
+export function prettyPoly(coeffs: Poly, variable = 'x'): string {
+  const c = trimPoly(coeffs);
+  const parts: string[] = [];
+  for (let deg = c.length - 1; deg >= 0; deg--) {
+    const coef = c[deg];
+    if (Math.abs(coef) < 1e-12) continue;
+    const body = termText(Math.abs(coef), variable, deg);
+    if (!parts.length) parts.push(coef < 0 ? `-${body}` : body);
+    else parts.push(`${coef < 0 ? '-' : '+'} ${body}`);
+  }
+  return parts.length ? parts.join(' ') : '0';
+}
+
+const faNum = (v: number) => toPersianDigits(coeffText(v));
+
 function makeStep(title: string, note: string, equation: string, kind: string): SolutionStep {
   return { title, note, equation, tex: equationToTex(equation), kind };
 }
 
+interface OpStepInput {
+  title: string;
+  note: string;
+  kind: string;
+  from: [string, string];
+  withOp: string;
+  to: [string, string];
+  leftOp: string;
+  rightOp: string;
+  operation: string;
+}
+
+/** A textbook-style algebraic step: equation, operation on both parts, result equation. */
+function opStep(input: OpStepInput): SolutionStep {
+  const from = `${input.from[0]} = ${input.from[1]}`;
+  const to = `${input.to[0]} = ${input.to[1]}`;
+  return {
+    title: input.title, note: input.note, kind: input.kind,
+    equation: to, tex: equationToTex(to), to,
+    from, fromTex: equationToTex(from),
+    withOp: input.withOp, withOpTex: equationToTex(input.withOp),
+    leftOp: input.leftOp, rightOp: input.rightOp, operation: input.operation
+  };
+}
+
+function rationalPair(v: number): { p: number; q: number } | null {
+  const s = rationalString(v, 100000, 1e-9);
+  if (!s) return null;
+  const [p, q] = s.includes('/') ? s.split('/').map(Number) : [Number(s), 1];
+  if (!Number.isFinite(p) || !Number.isFinite(q) || q === 0) return null;
+  return { p, q };
+}
+
 function makeLinearSolution(left: string, right: string, variable: string): Solution {
-  const polyL = nodeToPoly(parseMath(left), variable, 1);
-  const polyR = nodeToPoly(parseMath(right), variable, 1);
+  const nodeL = parseMath(left);
+  const nodeR = parseMath(right);
+  const polyL = nodeToPoly(nodeL, variable, 1);
+  const polyR = nodeToPoly(nodeR, variable, 1);
   if (!polyL || !polyR) throw new Error('فقط معادله‌های خطی و درجه دوم با یک متغیر پشتیبانی می‌شوند.');
   let [bL, aL] = polyL;
   let [bR, aR] = polyR;
@@ -224,13 +303,25 @@ function makeLinearSolution(left: string, right: string, variable: string): Solu
   if (bR === undefined) bR = 0;
 
   const steps: SolutionStep[] = [];
-  const origEq = `${linearToString(aL, bL, variable)} = ${linearToString(aR, bR, variable)}`;
-  steps.push(makeStep('معادله اصلی', 'دو طرف معادله را ساده می‌نویسیم.', origEq, 'original'));
+  const rawEq = `${left.trim()} = ${right.trim()}`;
+  steps.push(makeStep('معادله اصلی', 'معادله را همان‌گونه که در کتاب آمده است می‌نویسیم.', rawEq, 'original'));
 
-  // Remove redundant brackets in the starting point (the displayed sides are already simplified).
+  // A bracket needs one simplification step before the operations, like the textbook examples.
+  let L: Poly = [bL, aL];
+  let R: Poly = [bR, aR];
+  const side = (p: Poly) => prettyPoly(p, variable);
+  if (/[()]/.test(left) || /[()]/.test(right)) {
+    const to = `${side(L)} = ${side(R)}`;
+    steps.push({
+      title: 'ساده کردن دو طرف', note: 'ابتدا پرانتز را باز می‌کنیم و جمله‌های متشابه را جمع می‌کنیم.',
+      kind: 'simplify', equation: to, tex: equationToTex(to), to,
+      from: rawEq, fromTex: equationToTex(rawEq)
+    });
+  }
+
   if (Math.abs(aL - aR) < 1e-12) {
-    const eq = `${linearToString(0, bL - bR, variable)} = 0`;
-    steps.push(makeStep('جمع‌آوری جملات', 'جملات متغیر از دو طرف حذف می‌شوند و فقط عددها می‌مانند.', eq, 'simplify'));
+    const eq = `${coeffText(bL - bR)} = 0`;
+    steps.push(makeStep('جمع‌آوری جمله‌ها', 'جمله‌های متغیر از دو طرف حذف می‌شوند و فقط عددها می‌مانند.', eq, 'simplify'));
     if (Math.abs(bL - bR) < 1e-12) {
       return {
         kind: 'identity', variable, original: `${left} = ${right}`, steps,
@@ -243,46 +334,124 @@ function makeLinearSolution(left: string, right: string, variable: string): Solu
     };
   }
 
-  let currentBL = bL;
-  let currentAR = aR;
-  if (Math.abs(currentBL) > 1e-12) {
-    const newBR = bR - currentBL;
-    const eq = `${linearToString(aL, 0, variable)} = ${linearToString(currentAR, newBR, variable)}`;
-    const action = currentBL > 0
-      ? `عدد ${coeffText(currentBL)} را از دو طرف کم می‌کنیم.`
-      : `عدد ${coeffText(Math.abs(currentBL))} را به دو طرف اضافه می‌کنیم.`;
-    steps.push(makeStep('حذف عدد ثابت از طرف چپ', action, eq, 'moveConstant'));
-    currentBL = 0;
+  // 1) Remove the constant number from both sides.
+  if (Math.abs(bL) > 1e-12) {
+    const fromL = side(L);
+    const fromR = side(R);
+    const absB = Math.abs(bL);
+    const term = coeffText(absB);
+    const sign = bL > 0 ? '-' : '+';
+    const glyph = bL > 0 ? '−' : '+';
+    const newBR = bR - bL;
+    const nextL: Poly = [0, aL];
+    const nextR: Poly = [newBR, aR];
+    const word = bL > 0 ? 'کم' : 'اضافه';
+    steps.push(opStep({
+      title: bL > 0 ? 'کم کردن عدد از دو طرف' : 'اضافه کردن عدد به دو طرف',
+      note: `${bL > 0 ? 'از هر دو سمت' : 'به هر دو سمت'} ${faNum(absB)} ${word} می‌کنیم تا عددها در یک سمت جمع شوند.`,
+      kind: 'moveConstant',
+      from: [fromL, fromR],
+      withOp: `${fromL} ${sign} ${term} = ${fromR} ${sign} ${term}`,
+      to: [side(nextL), side(nextR)],
+      leftOp: `${glyph} ${toPersianDigits(term)}`, rightOp: `${glyph} ${toPersianDigits(term)}`,
+      operation: `${bL > 0 ? 'از هر دو سمت' : 'به هر دو سمت'} ${faNum(absB)} ${word} می‌کنیم`
+    }));
+    bL = 0;
     bR = newBR;
+    L = nextL;
+    R = nextR;
   }
 
-  if (Math.abs(currentAR) > 1e-12) {
-    const netA = aL - currentAR;
-    const netB = bR;
-    const eq = `${linearToString(netA, 0, variable)} = ${linearToString(0, netB, variable)}`;
-    const action = currentAR > 0
-      ? `${coeffText(currentAR)}${variable} را از دو طرف کم می‌کنیم تا متغیر فقط در یک طرف بماند.`
-      : `${coeffText(Math.abs(currentAR))}${variable} را به دو طرف اضافه می‌کنیم تا متغیر فقط در یک طرف بماند.`;
-    steps.push(makeStep('جمع‌آوری جملات متغیر', action, eq, 'moveVariable'));
-    currentAR = 0;
-    aL = aL - aR;
+  // 2) Remove the variable term from the right side so the variable stays on one side.
+  if (Math.abs(aR) > 1e-12) {
+    const fromL = side(L);
+    const fromR = side(R);
+    const term = termText(Math.abs(aR), variable, 1);
+    const sign = aR > 0 ? '-' : '+';
+    const glyph = aR > 0 ? '−' : '+';
+    const newA = aL - aR;
+    const nextL: Poly = [bL, newA];
+    const nextR: Poly = [bR, 0];
+    const word = aR > 0 ? 'کم' : 'اضافه';
+    steps.push(opStep({
+      title: aR > 0 ? 'کم کردن متغیر از دو طرف' : 'اضافه کردن متغیر به دو طرف',
+      note: `${aR > 0 ? 'از هر دو سمت' : 'به هر دو سمت'} ${toPersianDigits(term)} ${word} می‌کنیم تا متغیرها در یک سمت جمع شوند.`,
+      kind: 'moveVariable',
+      from: [fromL, fromR],
+      withOp: `${fromL} ${sign} ${term} = ${fromR} ${sign} ${term}`,
+      to: [side(nextL), side(nextR)],
+      leftOp: `${glyph} ${toPersianDigits(term)}`, rightOp: `${glyph} ${toPersianDigits(term)}`,
+      operation: `${aR > 0 ? 'از هر دو سمت' : 'به هر دو سمت'} ${toPersianDigits(term)} ${word} می‌کنیم`
+    }));
+    aL = newA;
     aR = 0;
-  } else {
-    aL = aL - aR;
+    L = nextL;
+    R = nextR;
   }
 
-  const netA = aL - aR;
-  const netB = bR;
-  const root = netB / netA;
-  if (Math.abs(netA - 1) > 1e-12) {
-    const eq = `${variable} = ${coeffText(root)}`;
-    const action = Math.abs(netA + 1) < 1e-12
-      ? 'دو طرف را در ۱− ضرب می‌کنیم (بر −۱ تقسیم می‌کنیم).'
-      : `دو طرف را بر ${coeffText(netA)} تقسیم می‌کنیم.`;
-    steps.push(makeStep('تقسیم بر ضریب متغیر', action, eq, 'divide'));
+  const root = bR / aL;
+
+  // 3) Clear the denominator of a fractional coefficient by multiplying both sides.
+  const rat = rationalPair(aL);
+  if (rat && rat.q > 1) {
+    const q = rat.q;
+    const fromL = side(L);
+    const fromR = side(R);
+    const newA = aL * q;
+    const newB = bR * q;
+    const nextL: Poly = [0, newA];
+    const nextR: Poly = [newB, 0];
+    const qText = toPersianDigits(String(q));
+    steps.push(opStep({
+      title: 'ضرب دو طرف در مخرج',
+      note: `دو طرف را در ${faNum(q)} ضرب می‌کنیم تا مخرج کسر از بین برود.`,
+      kind: 'multiply',
+      from: [fromL, fromR],
+      withOp: `${fromL} * ${q} = ${fromR} * ${q}`,
+      to: [side(nextL), side(nextR)],
+      leftOp: `× ${qText}`, rightOp: `× ${qText}`,
+      operation: `دو طرف را در ${faNum(q)} ضرب می‌کنیم`
+    }));
+    aL = newA;
+    bR = newB;
+    L = nextL;
+    R = nextR;
   }
+
+  // 4) Divide both sides by the coefficient of the variable.
+  if (Math.abs(aL - 1) > 1e-12) {
+    const fromL = side(L);
+    const fromR = side(R);
+    const coef = coeffText(aL);
+    const coefFa = faNum(aL);
+    const finalEq = `${variable} = ${coeffText(root)}`;
+    const chip = `÷ ${aL < 0 ? `(${coefFa})` : coefFa}`;
+    steps.push(opStep({
+      title: Math.abs(aL + 1) < 1e-12 ? 'ضرب دو طرف در ۱−' : 'تقسیم دو طرف بر ضریب متغیر',
+      note: Math.abs(aL + 1) < 1e-12
+        ? 'دو طرف را بر ۱− تقسیم می‌کنیم (یعنی در ۱− ضرب می‌کنیم) تا ضریب متغیر برابر ۱ شود.'
+        : `دو طرف را بر ${coefFa} تقسیم می‌کنیم تا ضریب ${variable} برابر ۱ شود.`,
+      kind: 'divide',
+      from: [fromL, fromR],
+      withOp: `(${fromL}) / (${coef}) = (${fromR}) / (${coef})`,
+      to: [variable, coeffText(root)],
+      leftOp: chip, rightOp: chip,
+      operation: `دو طرف را بر ${coefFa} تقسیم می‌کنیم`
+    }));
+    void finalEq;
+  }
+
   const finalEq = `${variable} = ${coeffText(root)}`;
-  steps.push(makeStep('جواب معادله', 'با جای‌گذاری در معادله اصلی می‌توان درستی جواب را بررسی کرد.', finalEq, 'answer'));
+  let checkNote = 'با جای‌گذاری جواب در معادله اصلی، دو طرف برابر می‌شوند و درستی جواب بررسی می‌شود.';
+  try {
+    const scope: Record<string, number> = { [variable]: root };
+    const lv = Number(math.evaluate(nodeL.toString(), scope));
+    const rv = Number(math.evaluate(nodeR.toString(), scope));
+    if (Number.isFinite(lv) && Number.isFinite(rv)) {
+      checkNote = `با جای‌گذاری ${variable} = ${faNum(root)} در معادله اصلی، مقدار هر دو سمت ${faNum(lv)} و ${faNum(rv)} می‌شود؛ پس جواب درست است.`;
+    }
+  } catch { /* keep the generic check note */ }
+  steps.push(makeStep('جواب معادله', checkNote, finalEq, 'answer'));
 
   return {
     kind: 'linear', variable, original: `${left} = ${right}`, steps,

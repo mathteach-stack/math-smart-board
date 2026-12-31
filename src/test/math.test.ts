@@ -11,7 +11,7 @@ import {
   analyzeFunction, boundaryMatches, buildFunctionPath, buildInequalityArea, compileFunction, createMapper,
   findIntersections, niceTicks, parseInequality, tickLabel
 } from '../lib/graphing';
-import { checkAnswer, generateQuestions, parseVerificationCommand } from '../lib/worksheetGen';
+import { checkAnswer, countBankQuestions, generateQuestions, parseVerificationCommand } from '../lib/worksheetGen';
 import { answerLocally } from '../lib/assistant';
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -141,7 +141,35 @@ describe('equation solver', () => {
     expect(() => solveEquation('x + y = 3')).toThrow(/یک‌متغیره/);
     expect(() => solveEquation('1/x + 2 = 3')).toThrow();
     expect(() => solveEquation('x^3 - 1 = 0')).toThrow(/درجه/);
-    expect(() => solveEquation('2x + 3')).toThrow(/طرف چپ/);
+    expect(() => solveEquation('2x + 3')).toThrow(/عبارت اول/);
+  });
+
+  it('writes the textbook algebraic steps with the operation on both parts', () => {
+    const s = solveEquation('2x + 3 = 11');
+    const constant = s.steps.find((x) => x.kind === 'moveConstant')!;
+    expect(constant.from).toBe('2x + 3 = 11');
+    expect(constant.withOp).toBe('2x + 3 - 3 = 11 - 3');
+    expect(constant.leftOp).toBe('− ۳');
+    expect(constant.rightOp).toBe('− ۳');
+    expect(constant.operation).toContain('از هر دو سمت');
+    expect(constant.to).toBe('2x = 8');
+    const divide = s.steps.find((x) => x.kind === 'divide')!;
+    expect(divide.from).toBe('2x = 8');
+    expect(divide.withOp).toBe('(2x) / (2) = (8) / (2)');
+    expect(divide.to).toBe('x = 4');
+    expect(s.steps.some((x) => /طرف چپ|طرف راست|سمت چپ|سمت راست/.test(x.note + x.title + (x.operation ?? '')))).toBe(false);
+
+    const brackets = solveEquation('3(x - 1) = 12');
+    expect(brackets.steps.map((x) => x.kind)).toEqual(['original', 'simplify', 'moveConstant', 'divide', 'answer']);
+    expect(brackets.steps[1].equation).toBe('3x - 3 = 12');
+    expect(brackets.steps[2].withOp).toBe('3x - 3 + 3 = 12 + 3');
+
+    const fraction = solveEquation('x/2 + 1 = 3');
+    expect(fraction.roots[0]).toBe(4);
+    expect(fraction.steps.some((x) => x.kind === 'multiply' && x.withOp === 'x/2 * 2 = 2 * 2')).toBe(true);
+
+    const bothSides = solveEquation('3x + 2 = 5x - 8');
+    expect(bothSides.steps.some((x) => x.kind === 'moveVariable' && x.withOp === '3x - 5x = 5x - 10 - 5x')).toBe(true);
   });
 
   it('checks proposed answers, including wrong reasoning', () => {
@@ -268,8 +296,26 @@ describe('worksheet bank and answer checking', () => {
     }
   });
 
+  it('includes every question of the loaded textbooks and filters by book', () => {
+    expect(countBankQuestions('7', 'همه مباحث')).toBeGreaterThanOrEqual(33 + 14);
+    expect(countBankQuestions('8', 'همه مباحث')).toBeGreaterThanOrEqual(24 + 16);
+    expect(countBankQuestions('9', 'همه مباحث')).toBeGreaterThanOrEqual(26 + 19);
+    const all7 = generateQuestions('7', 'همه مباحث', 0);
+    expect(all7.length).toBe(countBankQuestions('7', 'همه مباحث'));
+    expect(all7.some((q) => q.source?.includes('ریاضی هفتم'))).toBe(true);
+    expect(all7.some((q) => q.source?.includes('بانک مکمل'))).toBe(true);
+    const onlyMain = generateQuestions('8', 'همه مباحث', 0, { bookId: 'C805' });
+    expect(onlyMain.length).toBe(countBankQuestions('8', 'همه مباحث', { bookId: 'C805' }));
+    expect(onlyMain.every((q) => q.source?.includes('ریاضی هشتم'))).toBe(true);
+    const onlyEnrichment = generateQuestions('9', 'همه مباحث', 0, { bookId: 'C923' });
+    expect(onlyEnrichment.length).toBeGreaterThan(0);
+    expect(onlyEnrichment.every((q) => q.source?.includes('تکمیلی'))).toBe(true);
+    const withoutDuplicates = generateQuestions('7', 'همه مباحث', 0, { excludePrompts: all7.map((q) => q.prompt) });
+    expect(withoutDuplicates.every((q) => !all7.some((x) => x.prompt === q.prompt))).toBe(true);
+  });
+
   it('accepts Persian/English digits, fractions and equivalent forms', () => {
-    const qs = generateQuestions('9', 'اعداد', 10);
+    const qs = generateQuestions('9', 'اعداد', 0, { bookId: 'legacy' });
     const negativePower = qs.find((q) => q.prompt.includes('۳−'))!;
     expect(checkAnswer(negativePower, '۱/۸')).toBe(true);
     expect(checkAnswer(negativePower, '1/8')).toBe(true);

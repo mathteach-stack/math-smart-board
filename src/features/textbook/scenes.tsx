@@ -145,26 +145,34 @@ const balance: SceneDef = {
   defaults: { a: 2, b: 3, c: 11 }, params: [
     { key: 'a', label: 'ضریب x', min: 1, max: 5, step: 1 },
     { key: 'b', label: 'عدد ثابت', min: -6, max: 9, step: 1 },
-    { key: 'c', label: 'طرف راست', min: -6, max: 20, step: 1 }],
+    { key: 'c', label: 'عدد مقابل', min: -6, max: 20, step: 1 }],
   formula: (p) => `${p.a}x ${p.b < 0 ? '-' : '+'} ${Math.abs(p.b)} = ${p.c} \\;\\Rightarrow\\; x = ${((p.c - p.b) / p.a).toFixed(2).replace(/\.00$/, '')}`,
   steps: (p) => {
     const x = (p.c - p.b) / p.a; const d = p.c - p.b;
+    const bAbs = Math.abs(p.b);
+    const bOp = p.b > 0 ? '−' : '+';
+    const bWord = p.b > 0 ? 'کم' : 'اضافه';
+    const sign = p.b < 0 ? '−' : '+';
+    const xText = Number.isInteger(x) ? `${x}` : x.toFixed(2);
     return [
-      { title: 'معادله و ترازو', note: `معادلهٔ ${p.a}x ${p.b < 0 ? '−' : '+'} ${Math.abs(p.b)} = ${p.c} مثل یک ترازوی متعادل است؛ دو طرف باید برابر بمانند.` },
-      { title: 'حذف عدد ثابت', note: `از هر دو طرف ${Math.abs(p.b)} ${p.b >= 0 ? 'کم' : 'اضافه'} می‌کنیم: ${p.a}x = ${d}. هر کاری روی یک طرف، باید روی طرف دیگر هم انجام شود.` },
-      { title: 'تقسیم بر ضریب x', note: `هر دو طرف را بر ${p.a} تقسیم می‌کنیم: x = ${d}/${p.a}${Number.isInteger(x) ? ` = ${x}` : ` ≈ ${x.toFixed(2)}`}.` },
-      { title: 'بررسی پاسخ', note: `${p.a} × (${Number.isInteger(x) ? x : x.toFixed(2)}) ${p.b < 0 ? '−' : '+'} ${Math.abs(p.b)} = ${p.c}؛ دو طرف برابر شد.` }
+      { title: 'معادله و ترازو', note: `معادلهٔ ${p.a}x ${sign} ${bAbs} = ${p.c} مثل یک ترازوی متعادل است؛ هر کاری روی یک کفه انجام شود باید روی کفهٔ دیگر هم انجام شود.` },
+      p.b !== 0
+        ? { title: `${bWord} کردن ${bAbs} از دو کفه`, note: `از هر دو سمت ${bAbs} ${bWord} می‌کنیم: ${p.a}x ${sign} ${bAbs} ${bOp} ${bAbs} = ${p.c} ${bOp} ${bAbs}؛ یعنی روی هر دو کفه ${bOp} ${bAbs} می‌نویسیم.` }
+        : { title: 'عدد ثابت صفر است', note: `در این معادله عدد ثابت کنار ${p.a}x صفر است؛ پس فقط باید دو طرف را تقسیم کنیم.` },
+      { title: 'ساده شدن دو طرف', note: `${p.a}x = ${d}؛ دو کفه هنوز برابرند.` },
+      { title: `تقسیم دو کفه بر ${p.a}`, note: `هر دو سمت را بر ${p.a} تقسیم می‌کنیم: ${p.a}x ÷ ${p.a} = ${d} ÷ ${p.a}.` },
+      { title: 'بررسی پاسخ', note: `${p.a} × (${xText}) ${sign} ${bAbs} = ${p.c}؛ دو طرف برابر شد.` }
     ];
   },
   render: ({ pr, p, fa }) => {
-    const step = pr[1] < 1 ? 0 : pr[2] < 1 ? 1 : pr[3] < 1 ? 2 : 3;
-    const x = (p.c - p.b) / p.a;
-    const unitsLeft = step === 0 ? Math.max(0, p.b) : step === 1 ? Math.max(0, p.b) : 0;
-    const negLeft = step === 0 ? Math.max(0, -p.b) : 0;
-    const xsLeft = step === 0 || step === 1 ? p.a : 1;
-    const unitsRight = step === 0 ? Math.max(0, p.c) : step === 1 ? Math.max(0, p.c - p.b) : step === 2 ? Math.max(0, Math.round(x)) : 0;
-    void negLeft;
-    const tiles = (n: number, x0: number, y: number, color: string, label: string | number) => Array.from({ length: Math.min(n, 20) }, (_, i) => (
+    const step = pr[1] < 1 ? 0 : pr[2] < 1 ? 1 : pr[3] < 1 ? 2 : pr[4] < 1 ? 3 : 4;
+    const x = (p.c - p.b) / p.a; const d = p.c - p.b;
+    const bAbs = Math.abs(p.b);
+    const bOp = p.b > 0 ? '−' : '+';
+    const bSign = p.b < 0 ? '−' : '+';
+    const keepConstTiles = step <= 1;
+    const xsLeft = step <= 2 ? p.a : 1;
+    const tiles = (n: number, x0: number, y: number, color: string, label: string | number) => Array.from({ length: Math.min(Math.max(0, n), 20) }, (_, i) => (
       <g key={`${label}${i}`}>
         <rect x={x0 + i * 34} y={y} width={26} height={26} rx={6} fill={color} />
         <text x={x0 + i * 34 + 13} y={y + 18} textAnchor="middle" fontSize="12" fill="#fff" style={{ direction: 'ltr' }}>{fa ? '۱' : '1'}</text>
@@ -174,11 +182,15 @@ const balance: SceneDef = {
       <g key={`x${i}`}><rect x={x0 + i * 60} y={y} width={52} height={30} rx={7} fill={C.a} /><text x={x0 + i * 60 + 26} y={y + 21} textAnchor="middle" fill="#fff" fontWeight="700" style={{ direction: 'ltr' }}>x</text></g>
     ));
     const eqs = [
-      `${p.a}x ${p.b < 0 ? '-' : '+'} ${Math.abs(p.b)} = ${p.c}`,
-      `${p.a}x = ${p.c - p.b}`,
-      `x = ${Number.isInteger(x) ? x : '\\frac{' + (p.c - p.b) + '}{' + p.a + '}'}`,
-      `${p.a}(${Number.isInteger(x) ? x : x.toFixed(2)}) ${p.b < 0 ? '-' : '+'} ${Math.abs(p.b)} = ${p.c}`
+      `${p.a}x ${bSign} ${bAbs} = ${p.c}`,
+      p.b !== 0 ? `${p.a}x ${bSign} ${bAbs} ${bOp} ${bAbs} = ${p.c} ${bOp} ${bAbs}` : `${p.a}x = ${p.c}`,
+      `${p.a}x = ${d}`,
+      `${p.a}x / ${p.a} = ${d} / ${p.a}`,
+      `x = ${Number.isInteger(x) ? x : '\\frac{' + d + '}{' + p.a + '}'}`
     ];
+    const leftText = step <= 1 ? `${p.a}x ${bSign} ${bAbs}` : step === 2 ? `${p.a}x` : step === 3 ? `${p.a}x` : 'x';
+    const rightText = step <= 1 ? `${p.c}` : step === 2 ? `${d}` : step === 3 ? `${d}` : Number.isInteger(x) ? `${x}` : x.toFixed(2);
+    const opChip = step === 1 && p.b !== 0 ? `${bOp} ${bAbs}` : step === 3 ? `÷ ${p.a}` : '';
     return (
       <div className="cscene-stack">
         <svg {...svgProps('ترازوی معادله')}>
@@ -189,16 +201,18 @@ const balance: SceneDef = {
           <circle cx={450} cy={68} r={10} fill={C.b} />
           <line x1={170} y1={120} x2={170} y2={260} stroke={C.mute} strokeWidth={3} />
           <line x1={730} y1={120} x2={730} y2={260} stroke={C.mute} strokeWidth={3} />
+          {opChip && <g><rect x={100} y={82} width={140} height={32} rx={16} fill="#eef2ff" stroke="#c7d2fe" strokeWidth={2} /><text x={170} y={103} textAnchor="middle" className="anim-op-chip-svg" style={{ direction: 'ltr' }}>{opChip}</text></g>}
+          {opChip && <g><rect x={660} y={82} width={140} height={32} rx={16} fill="#eef2ff" stroke="#c7d2fe" strokeWidth={2} /><text x={730} y={103} textAnchor="middle" className="anim-op-chip-svg" style={{ direction: 'ltr' }}>{opChip}</text></g>}
           <path d="M 110 260 Q 170 320 230 260 Z" fill={C.base} fillOpacity={0.12} stroke={C.base} strokeWidth={3} />
           <path d="M 670 260 Q 730 320 790 260 Z" fill={C.base} fillOpacity={0.12} stroke={C.base} strokeWidth={3} />
           {xTiles(xsLeft, 105, 222)}
-          {tiles(unitsLeft, 105, step >= 2 ? 258 : 258, C.b, 0)}
-          {step < 2 && p.b < 0 && <text x={150} y={248} className="anim-side-label" style={{ direction: 'ltr' }}>−{F(Math.abs(p.b), fa, 0)}</text>}
-          {step < 3 && tiles(unitsRight, 668, 258, C.c, 1)}
-          {step >= 2 && step < 3 && xsLeft === 1 && <text x={680} y={248} textAnchor="middle" className="anim-side-label" style={{ direction: 'ltr' }}>x</text>}
-          {step === 3 && <g><circle cx={450} cy={150} r={22} fill={C.c} /><path d="M 440 150 l 8 8 l 14 -16" stroke="#fff" strokeWidth={4} fill="none" strokeLinecap="round" /></g>}
-          <text x={170} y={300} textAnchor="middle" className="anim-step-chip">{step === 0 || step === 1 ? 'طرف چپ' : step === 2 ? 'یک x' : 'بررسی'}</text>
-          <text x={730} y={300} textAnchor="middle" className="anim-step-chip">{step <= 1 ? 'طرف راست' : step === 2 ? 'مقدار x' : 'برابر شد'}</text>
+          {keepConstTiles && tiles(Math.max(0, p.b), 105, 258, C.b, 0)}
+          {keepConstTiles && p.b < 0 && tiles(Math.max(0, -p.b), 105, 258, '#ef4444', 0)}
+          {step <= 1 && tiles(Math.max(0, p.c), 668, 258, C.c, 1)}
+          {step === 2 && tiles(Math.max(0, d), 668, 258, C.c, 1)}
+          {step === 4 && <g><circle cx={450} cy={150} r={22} fill={C.c} /><path d="M 440 150 l 8 8 l 14 -16" stroke="#fff" strokeWidth={4} fill="none" strokeLinecap="round" /></g>}
+          <text x={170} y={300} textAnchor="middle" className="anim-side-label" style={{ direction: 'ltr' }}>{leftText}</text>
+          <text x={730} y={300} textAnchor="middle" className="anim-side-label" style={{ direction: 'ltr' }}>{rightText}</text>
         </svg>
         <div className="cscene-eq"><MathText tex={eqs[step]} block /></div>
       </div>
@@ -1387,7 +1401,7 @@ const congruence: SceneDef = {
 // ---------------------------------------------------------------------------
 const inequality: SceneDef = {
   defaults: { a: 2, b: 1, c: 9 }, params: [
-    { key: 'a', label: 'ضریب x', min: 1, max: 5, step: 1 }, { key: 'b', label: 'عدد ثابت', min: -6, max: 6, step: 1 }, { key: 'c', label: 'طرف راست', min: -6, max: 16, step: 1 }],
+    { key: 'a', label: 'ضریب x', min: 1, max: 5, step: 1 }, { key: 'b', label: 'عدد ثابت', min: -6, max: 6, step: 1 }, { key: 'c', label: 'عدد مقابل', min: -6, max: 16, step: 1 }],
   formula: (p) => `${p.a}x ${p.b < 0 ? '-' : '+'} ${Math.abs(p.b)} \\le ${p.c} \\;\\Rightarrow\\; x \\le ${((p.c - p.b) / p.a).toFixed(2).replace(/\.00$/, '')}`,
   steps: (p) => {
     const v = (p.c - p.b) / p.a;

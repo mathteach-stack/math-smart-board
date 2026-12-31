@@ -2,6 +2,7 @@ import type { Grade, QuestionType, WorksheetQuestion } from '../types';
 import { uid } from './defaults';
 import { normalizeDigits, toEnglishDigits } from './digits';
 import { evaluateMath } from './coreMath';
+import { ALL_ITEMS, BOOKS_BY_ID, type TBItem } from '../data/textbook';
 
 export const GRADE_LABELS: Record<Grade, string> = {
   '7': 'پایه هفتم',
@@ -9,7 +10,7 @@ export const GRADE_LABELS: Record<Grade, string> = {
   '9': 'پایه نهم'
 };
 
-export const SUBJECTS = ['همه مباحث', 'اعداد', 'جبر', 'هندسه', 'آمار و احتمال'] as const;
+export const SUBJECTS = ['همه مباحث', 'اعداد', 'جبر', 'هندسه', 'آمار و احتمال', 'مجموعه‌ها'] as const;
 
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   mcq: 'چهارگزینه‌ای',
@@ -19,6 +20,21 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
 };
 
 type BankItem = Omit<WorksheetQuestion, 'id'> & { subject: string };
+
+/** A question of the local bank together with its grade, subject and textbook source. */
+export interface BankQuestion extends WorksheetQuestion {
+  grade: Grade;
+  subject: string;
+  bookId?: string;
+  source?: string;
+}
+
+export interface GenerateOptions {
+  /** Only questions of this textbook (e.g. C805); 'all' or empty means every book of the grade. */
+  bookId?: string;
+  /** Prompts that are already in the worksheet; they are skipped. */
+  excludePrompts?: string[];
+}
 
 const BANK: Record<Grade, BankItem[]> = {
   '7': [
@@ -179,6 +195,81 @@ const BANK: Record<Grade, BankItem[]> = {
   ]
 };
 
+/** Subject of a textbook item, taken from its skill, topic, chapter, lesson and wording. */
+export function subjectOfText(text: string): string {
+  if (/آمار|احتمال|میانگین|میانه|نمودار|دسته‌بندی داده|تاس|سکه|گردونه|پیشامد/i.test(text)) return 'آمار و احتمال';
+  if (/مجموعه|اجتماع|اشتراک|نمودار ون|عضو/i.test(text)) return 'مجموعه‌ها';
+  if (/هندسه|مثلث|دایره|زاویه|محیط|مساحت|حجم|فیثاغورس|تشابه|تقارن|وتر|سینوس|کسینوس|تانژانت|\bsin\b|\bcos\b|\btan\b|بردار|مختصات|انتقال|دوران|هم‌نهشت|چندضلعی|استدلال|اثبات|عمود|موازی|پاره‌خط|منشور|هرم|استوانه|مخروط|کره/i.test(text)) return 'هندسه';
+  if (/جبر|معادله|چندجمله‌ای|اتحاد|تجزیه|نامساوی|نامعادله|عبارت|ضریب|متغیر|الگو|دستگاه|شیب|تابع/i.test(text)) return 'جبر';
+  return 'اعداد';
+}
+
+/** Convert a textbook-library question into a worksheet question. */
+export function worksheetQuestionFromItem(item: TBItem, id = uid('q')): WorksheetQuestion {
+  const type: QuestionType = item.qtype === 'mcq' ? 'mcq' : item.qtype === 'truefalse' ? 'truefalse' : 'blank';
+  const steps = [...(item.solution ?? []), item.mistake ? `اشتباه رایج: ${item.mistake}` : ''].filter(Boolean);
+  return {
+    id, type,
+    prompt: item.body ?? item.title,
+    options: type === 'mcq' ? [...(item.options ?? [])] : [],
+    answer: item.answer ?? '',
+    alternatives: [...(item.alt ?? [])],
+    hint: item.hint ?? '',
+    explanation: steps.join('\n')
+  };
+}
+
+const WORKSHEET_QTYPES = new Set(['mcq', 'truefalse', 'blank', 'numeric']);
+
+/** Every authored question of the six bundled textbooks, mapped to the worksheet bank. */
+function buildTextbookBank(): BankQuestion[] {
+  return ALL_ITEMS
+    .filter((item) => item.type === 'question' && Boolean(item.qtype) && WORKSHEET_QTYPES.has(item.qtype!) && Boolean(item.answer))
+    .map((item) => {
+      const subject = subjectOfText([item.skill, item.topic, item.chapter, item.lesson, item.title, item.body].filter(Boolean).join(' '));
+      const question = worksheetQuestionFromItem(item, `tb-${item.id}`);
+      const book = BOOKS_BY_ID[item.book];
+      return {
+        ...question,
+        grade: String(item.grade) as Grade,
+        subject,
+        bookId: item.book,
+        source: `${book.shortTitle} — ${item.chapter}`
+      };
+    });
+}
+
+function buildLegacyBank(): BankQuestion[] {
+  const out: BankQuestion[] = [];
+  for (const grade of Object.keys(BANK) as Grade[]) {
+    for (const item of BANK[grade]) out.push({ ...item, id: `legacy-${grade}-${out.length}`, grade, source: 'بانک مکمل' });
+  }
+  return out;
+}
+
+export const TEXTBOOK_BANK: BankQuestion[] = buildTextbookBank();
+export const LEGACY_BANK: BankQuestion[] = buildLegacyBank();
+const ALL_BANK: BankQuestion[] = [...TEXTBOOK_BANK, ...LEGACY_BANK];
+
+function bankPool(grade: Grade, subject = 'همه مباحث', options: GenerateOptions = {}): BankQuestion[] {
+  const excluded = new Set((options.excludePrompts ?? []).map((p) => p.trim()));
+  return ALL_BANK.filter((q) => {
+    if (q.grade !== grade) return false;
+    if (subject && subject !== 'همه مباحث' && q.subject !== subject) return false;
+    if (options.bookId && options.bookId !== 'all') {
+      if (options.bookId === 'legacy') { if (q.bookId) return false; }
+      else if (q.bookId !== options.bookId) return false;
+    }
+    if (excluded.has(q.prompt.trim())) return false;
+    return true;
+  });
+}
+
+/** Number of questions available for the grade, subject and textbook filters. */
+export function countBankQuestions(grade: Grade, subject = 'همه مباحث', options: GenerateOptions = {}): number {
+  return bankPool(grade, subject, options).length;
+}
+
 function shuffled<T>(items: T[]): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -188,12 +279,14 @@ function shuffled<T>(items: T[]): T[] {
   return copy;
 }
 
-/** Build new questions from the local, grade-tagged bank. No internet is needed. */
-export function generateQuestions(grade: Grade, subject = 'همه مباحث', count = 5): WorksheetQuestion[] {
-  const all = BANK[grade] ?? [];
-  const filtered = subject && subject !== 'همه مباحث' ? all.filter((q) => q.subject === subject) : all;
-  const pool = filtered.length ? filtered : all;
-  const picked = shuffled(pool).slice(0, Math.min(count, pool.length));
+/**
+ * Build new questions from the local bank: every question of the six textbooks of the grade
+ * plus the supplementary bank. No internet is needed. `count <= 0` returns the whole pool.
+ */
+export function generateQuestions(grade: Grade, subject = 'همه مباحث', count = 5, options: GenerateOptions = {}): WorksheetQuestion[] {
+  const pool = bankPool(grade, subject, options);
+  const takeAll = count <= 0 || count >= pool.length;
+  const picked = takeAll ? pool : shuffled(pool).slice(0, Math.min(count, pool.length));
   return picked.map((item) => ({
     ...item,
     id: uid('q'),

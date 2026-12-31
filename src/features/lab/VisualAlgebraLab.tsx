@@ -143,7 +143,6 @@ function EquationLab() {
                 </div>
                 <div className="balance-sides" key={`pans-${step}`}>
                   <div className="balance-pan left-pan va-pan">
-                    <span className="pan-label">طرف چپ</span>
                     {current.highlight === 'distribute' && result.groupedLeft ? (
                       <GroupedTileBoard factor={result.groupedLeft.factor} x2={result.groupedLeft.inner[2] ?? 0} x={result.groupedLeft.inner[1] ?? 0} unit={result.groupedLeft.inner[0] ?? 0} size={16} />
                     ) : current.highlight === 'distribute' && result.groupedRight ? (
@@ -155,7 +154,6 @@ function EquationLab() {
                   </div>
                   <div className="balance-eq">=</div>
                   <div className="balance-pan right-pan va-pan">
-                    <span className="pan-label">طرف راست</span>
                     {current.highlight === 'distribute' && result.groupedRight ? (
                       <GroupedTileBoard factor={result.groupedRight.factor} x2={result.groupedRight.inner[2] ?? 0} x={result.groupedRight.inner[1] ?? 0} unit={result.groupedRight.inner[0] ?? 0} size={16} />
                     ) : (
@@ -186,7 +184,7 @@ function EquationLab() {
                 <span className="badge badge-primary">نمایش عددی</span>
                 {typeof root === 'number' ? (
                   <p className="va-numeric-text">
-                    با جای‌گذاری {result.variable} = {F(root)}: طرف چپ = <strong>{F(polyValue(current.left, root))}</strong> و طرف راست = <strong>{F(polyValue(current.right, root))}</strong>؛ دو کفه برابر می‌مانند.
+                    با جای‌گذاری {result.variable} = {F(root)}، مقدار دو سمت معادله <strong>{F(polyValue(current.left, root))}</strong> و <strong>{F(polyValue(current.right, root))}</strong> می‌شود؛ دو کفه برابر می‌مانند.
                   </p>
                 ) : (
                   <p className="va-numeric-text">این معادله جواب عددی ندارد؛ برای دیدن بررسی، معادله‌ای با جواب مشخص وارد کن.</p>

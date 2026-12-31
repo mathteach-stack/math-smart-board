@@ -360,7 +360,7 @@ export function answerLocally(message: string, lastPractice: PracticeQuestion[] 
       const sign = result.correct ? '=' : '\\ne';
       const formulas: ChatFormula[] = [
         { label: 'معادله', tex: eqTex },
-        { label: `جای‌گذاری ${result.variable} = ${formatValue(result.value)}`, tex: `${result.variable} = ${valueToTex(result.value)} \\;\\Rightarrow\\; \\text{طرف چپ} = ${result.leftTex} \\;${sign}\\; ${result.rightTex} = \\text{طرف راست}` }
+        { label: `جای‌گذاری ${result.variable} = ${formatValue(result.value)}`, tex: `${result.variable} = ${valueToTex(result.value)} \\;\\Rightarrow\\; ${result.leftTex} \\;${sign}\\; ${result.rightTex}` }
       ];
       if (result.correct) {
         return {
@@ -369,7 +369,7 @@ export function answerLocally(message: string, lastPractice: PracticeQuestion[] 
         };
       }
       return {
-        text: `پاسخ پیشنهادی‌ات درست نیست. ❌\nبا جای‌گذاری ${result.variable} = ${formatValue(result.value)}، طرف چپ ${formatValue(result.leftValue)} و طرف راست ${formatValue(result.rightValue)} می‌شود؛ چون این دو برابر نیستند، این مقدار جواب معادله نیست.\nبرای دیدن حل کامل بنویس: «${verify.equation} را حل کن».`,
+        text: `پاسخ پیشنهادی‌ات درست نیست. ❌\nبا جای‌گذاری ${result.variable} = ${formatValue(result.value)}، مقدار دو سمت معادله ${formatValue(result.leftValue)} و ${formatValue(result.rightValue)} می‌شود؛ چون این دو برابر نیستند، این مقدار جواب معادله نیست.\nبرای دیدن حل کامل بنویس: «${verify.equation} را حل کن».`,
         formulas
       };
     } catch (error) {
