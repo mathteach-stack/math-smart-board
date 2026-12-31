@@ -7,6 +7,7 @@ import type { BoardElement } from '../types';
 import { MathText } from './MathText';
 import { toPersianDigits } from '../lib/digits';
 import { activeElements } from '../lib/boardPages';
+import { layoutBoardText } from '../lib/boardText';
 
 interface TeachStep {
   title: string;
@@ -198,8 +199,16 @@ export function TeachingMode({ onClose }: { onClose: () => void }) {
         return <rect key={el.id} className={cls} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 0} height={el.h ?? 0} rx={10} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
       case 'ellipse':
         return <ellipse key={el.id} className={cls} cx={(el.x ?? 0) + (el.w ?? 10)} cy={(el.y ?? 0) + (el.h ?? 10)} rx={Math.max(1, el.w ?? 10)} ry={Math.max(1, el.h ?? 10)} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
-      case 'text':
-        return <text key={el.id} className={cls} x={el.x ?? 0} y={el.y ?? 0} fill={el.color} fontSize={el.fontSize ?? 36} fontWeight={800} fontFamily="Vazirmatn, Tahoma, sans-serif" style={{ direction: 'rtl' }}>{el.text}</text>;
+      case 'text': {
+        const layout = layoutBoardText(el);
+        return (
+          <g key={el.id}>
+            {layout.lines.map((line, i) => (
+              <text key={i} className={cls} x={el.x ?? 0} y={(el.y ?? 0) + i * layout.lineHeight} fill={el.color} fontSize={layout.fontSize} fontWeight={800} fontFamily="Vazirmatn, Tahoma, sans-serif" textAnchor="start" style={{ direction: 'rtl' }}>{line || ' '}</text>
+            ))}
+          </g>
+        );
+      }
       case 'image':
         return <image key={el.id} className={cls} href={el.src} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 100} height={el.h ?? 100} preserveAspectRatio="xMidYMid meet" />;
       default:

@@ -1861,7 +1861,7 @@ input[type="color"] { padding: 0; border: 1px solid var(--border); background: n
    تخته هوشمند: انتخاب چندگانه، برش/کپی، متن درجا و کشوی توضیحات
    ========================================================================== */
 .board-marquee { fill: rgba(99, 102, 241, 0.12); stroke: #4f46e5; stroke-width: 1.6; stroke-dasharray: 7 6; pointer-events: none; }
-.board-text-editor { position: absolute; z-index: 30; background: rgba(255, 255, 255, 0.96); border: 2px solid #4f46e5; border-radius: 0.5rem; padding: 0.1rem 0.35rem; font-weight: 700; font-family: Vazirmatn, Tahoma, sans-serif; line-height: 1.5; outline: none; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18); max-width: 88%; }
+.board-text-editor { position: absolute; z-index: 30; background: rgba(255, 255, 255, 0.96); border: 2px solid #4f46e5; border-radius: 0.5rem; padding: 0.1rem 0.35rem; font-weight: 700; font-family: Vazirmatn, Tahoma, sans-serif; line-height: 1.45; outline: none; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18); max-width: 96%; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .board-selbar { position: fixed; bottom: 4.8rem; inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 1rem); display: flex; align-items: center; gap: 0.15rem; padding: 0.28rem 0.5rem; background: #fff; border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18); z-index: 60; }
 .board-selbar-count { font-size: 0.74rem; font-weight: 800; color: var(--primary); padding-inline: 0.35rem; white-space: nowrap; }
 .board-selbar .tb-btn { width: 2.35rem; height: 2.35rem; }

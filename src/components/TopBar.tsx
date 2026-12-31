@@ -10,6 +10,7 @@ import { BRAND_ICON_URL } from '../lib/brand';
 
 export const TABS: { id: TabId; label: string; icon: ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
   { id: 'board', label: 'تخته ریاضی', icon: LayoutGrid },
+  { id: 'textbook', label: 'کتاب درسی', icon: BookMarked },
   { id: 'lab', label: 'آزمایشگاه ریاضی', icon: FlaskConical },
   { id: 'expressions', label: 'عبارت‌ها', icon: Sigma },
   { id: 'algebra', label: 'جبر و معادله', icon: Scale },
@@ -21,7 +22,6 @@ export const TABS: { id: TabId; label: string; icon: ComponentType<{ size?: numb
   { id: 'assistant', label: 'دستیار', icon: Bot },
   { id: 'worksheet', label: 'کاربرگ', icon: FileText },
   { id: 'library', label: 'کتابخانه', icon: BookOpen },
-  { id: 'textbook', label: 'کتاب درسی', icon: BookMarked },
   { id: 'projects', label: 'پروژه‌ها', icon: FolderOpen }
 ];
 

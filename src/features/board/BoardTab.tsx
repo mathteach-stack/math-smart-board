@@ -23,6 +23,7 @@ import {
   FIRST_PDF_PAGE, clampPdfPage, fitImageSize, lastPdfPage, resizeImageBox, scaleImageBox, stepPdfPage, type Box as FileBox
 } from '../../lib/boardFiles';
 import { getBoardPdf, saveBoardPdf } from '../../lib/storage';
+import { TEXT_LINE_HEIGHT, layoutBoardText, textWrapWidth, wrapBoardText } from '../../lib/boardText';
 
 type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse';
 type LeftCat = 'draw' | 'expressions' | 'algebra' | 'geometry' | 'graphs' | 'three' | 'transforms' | 'mathlab';
@@ -158,9 +159,11 @@ function hitElement(el: BoardElement, p: Point, tolerance = 12): boolean {
       const ny = (p.y - (y + ry)) / (ry + tolerance);
       return nx * nx + ny * ny <= 1;
     }
-    case 'text':
-      return p.x >= x - tolerance && p.x <= x + Math.max(80, (el.text?.length ?? 1) * (el.fontSize ?? 34) * 0.62) + tolerance &&
-        p.y >= y - (el.fontSize ?? 34) && p.y <= y + 16;
+    case 'text': {
+      const layout = layoutBoardText(el);
+      return p.x >= layout.boxLeft - tolerance && p.x <= layout.boxRight + tolerance &&
+        p.y >= layout.boxTop - tolerance && p.y <= layout.boxBottom + tolerance;
+    }
     case 'formula':
       return p.x >= x - tolerance && p.x <= x + 250 && p.y >= y - 20 && p.y <= y + 76;
     case 'image':
@@ -242,8 +245,16 @@ function PagePreview({ page }: { page: BoardPage }) {
             return <rect key={el.id} x={el.x ?? 0} y={el.y ?? 0} width={el.w ?? 0} height={el.h ?? 0} rx={10} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
           case 'ellipse':
             return <ellipse key={el.id} cx={(el.x ?? 0) + (el.w ?? 10)} cy={(el.y ?? 0) + (el.h ?? 10)} rx={Math.max(1, el.w ?? 10)} ry={Math.max(1, el.h ?? 10)} fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth} />;
-          case 'text':
-            return <text key={el.id} x={el.x ?? 0} y={el.y ?? 0} fill={el.color} fontSize={el.fontSize ?? 36} fontWeight={700} fontFamily="Vazirmatn, Tahoma, sans-serif">{el.text}</text>;
+          case 'text': {
+            const layout = layoutBoardText(el);
+            return (
+              <g key={el.id}>
+                {layout.lines.map((line, i) => (
+                  <text key={i} x={el.x ?? 0} y={(el.y ?? 0) + i * layout.lineHeight} fill={el.color} fontSize={layout.fontSize} fontWeight={700} fontFamily="Vazirmatn, Tahoma, sans-serif" textAnchor="start" style={{ direction: 'rtl' }}>{line || ' '}</text>
+                ))}
+              </g>
+            );
+          }
           case 'formula':
             return <text key={el.id} x={el.x ?? 0} y={(el.y ?? 0) + (el.fontSize ?? 54) * 0.6} fill={el.color} fontSize={el.fontSize ?? 54} fontFamily="Vazirmatn, Tahoma, sans-serif">{el.expr}</text>;
           case 'image':
@@ -930,11 +941,13 @@ export function BoardTab() {
     const existing = elementsRef.current.filter((item) => item.type === 'text').length;
     const step = (existing % 5) * 26;
     const fontSize = 36;
-    const x = clamp(at.x - (p ? 0 : 90) + step, 20, BOARD_W - 260);
+    // x is the right edge of the text paragraph; the text wraps to the left.
+    const x = clamp(at.x + 180 + step, 260, BOARD_W - 24);
     const y = clamp(at.y + (p ? 0 : step), fontSize + 12, BOARD_H - 24);
+    const wrapWidth = Math.max(fontSize * 6, Math.min(x - 24, 720));
     const el: BoardElement = {
       id: uid('el'), type: 'text', color, strokeWidth: 2, visible: true,
-      x, y, text: preset ?? '', fontSize
+      x, y, text: preset ?? '', fontSize, wrapWidth
     };
     commit([...elementsRef.current, el]);
     if (preset !== undefined) {
@@ -1271,19 +1284,26 @@ export function BoardTab() {
             fill={el.color} fillOpacity={0.12} stroke={el.color} strokeWidth={el.strokeWidth}
           />
         );
-      case 'text':
+      case 'text': {
         // While the text is being edited in place, the HTML editor replaces the SVG text.
         if (el.id === editingTextId) return null;
+        const layout = layoutBoardText(el);
         return (
-          <text
-            key={el.id} {...common}
-            x={el.x ?? 0} y={el.y ?? 0} fill={el.color}
-            fontSize={el.fontSize ?? 36} fontWeight={700} fontFamily="Vazirmatn, Tahoma, sans-serif"
-            style={{ direction: 'rtl', cursor: tool === 'select' ? 'move' : 'crosshair' }}
-          >
-            {el.text}
-          </text>
+          <g key={el.id} {...common}>
+            {layout.lines.map((line, i) => (
+              <text
+                key={i}
+                x={el.x ?? 0} y={(el.y ?? 0) + i * layout.lineHeight}
+                fill={el.color} fontSize={layout.fontSize} fontWeight={700}
+                fontFamily="Vazirmatn, Tahoma, sans-serif" textAnchor="start"
+                style={{ direction: 'rtl', userSelect: 'none' }}
+              >
+                {line || ' '}
+              </text>
+            ))}
+          </g>
         );
+      }
       case 'image':
         return (
           <image
@@ -1744,26 +1764,30 @@ export function BoardTab() {
                   const el = pageElements.find((item) => item.id === editingTextId);
                   if (!el) return null;
                   const fs = el.fontSize ?? 36;
+                  const boxW = textWrapWidth(el);
+                  const rows = Math.max(1, wrapBoardText(editingText, fs, boxW).length);
                   return (
-                    <input
+                    <textarea
                       className="board-text-editor no-print"
                       data-export-ignore="true"
                       dir="rtl"
                       autoFocus
+                      rows={rows}
                       value={editingText}
-                      placeholder="متن را اینجا بنویس…"
+                      placeholder="متن را اینجا بنویس… (Enter = خط تازه، Esc = لغو)"
                       aria-label="متن روی تخته"
                       style={{
-                        left: `${((el.x ?? 0) / BOARD_W) * 100}%`,
+                        left: `${(((el.x ?? 0) - boxW) / BOARD_W) * 100}%`,
                         top: `${(((el.y ?? 0) - fs) / BOARD_H) * 100}%`,
+                        width: `${(boxW / BOARD_W) * 100}%`,
                         fontSize: `${Math.max(14, (fs / BOARD_W) * layerWidth)}px`,
-                        color: el.color,
-                        minWidth: `${Math.max(150, (220 / BOARD_W) * layerWidth)}px`
+                        lineHeight: TEXT_LINE_HEIGHT,
+                        color: el.color
                       }}
                       onChange={(e) => setEditingText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') { e.preventDefault(); finishTextEdit(false); }
                         if (e.key === 'Escape') { e.preventDefault(); finishTextEdit(true); }
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finishTextEdit(false); }
                       }}
                       onBlur={() => finishTextEdit(false)}
                       onPointerDown={(e) => e.stopPropagation()}

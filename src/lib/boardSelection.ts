@@ -1,10 +1,11 @@
 import type { BoardElement } from '../types';
+import { layoutBoardText } from './boardText';
 
 /** Axis-aligned box in board units (1200 × 720). */
 export interface BoardBox { x: number; y: number; w: number; h: number }
 
 export function textBoxWidth(el: BoardElement): number {
-  return Math.max(80, (el.text?.length ?? 1) * (el.fontSize ?? 36) * 0.62);
+  return Math.max(80, layoutBoardText(el).width);
 }
 
 /** Bounding box of one board element, used for marquee selection and hit tests. */
@@ -37,8 +38,13 @@ export function elementBox(el: BoardElement): BoardBox {
       const ry = Math.max(5, el.h ?? 10);
       return { x: x - rx, y: y - ry, w: rx * 2, h: ry * 2 };
     }
-    case 'text':
-      return { x, y: y - (el.fontSize ?? 36), w: textBoxWidth(el), h: (el.fontSize ?? 36) + 16 };
+    case 'text': {
+      const layout = layoutBoardText(el);
+      return {
+        x: layout.boxLeft, y: layout.boxTop,
+        w: Math.max(80, layout.width), h: Math.max(layout.fontSize, layout.boxBottom - layout.boxTop)
+      };
+    }
     case 'formula':
       return { x, y: y - 20, w: 250, h: 96 };
     case 'image':

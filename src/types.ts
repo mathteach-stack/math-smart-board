@@ -53,6 +53,8 @@ export interface BoardElement {
   animItemId?: string;
   /** Label of the textbook page shown by this image (set when a lesson page is placed on the board). */
   lessonPage?: string;
+  /** Paragraph width of a text note in board units. The right edge of the paragraph is x; RTL text wraps to the left. */
+  wrapWidth?: number;
 }
 
 export type BoardBackground = 'grid' | 'dots' | 'plain' | 'ruled';

@@ -21,8 +21,12 @@ export function useLessonOnBoard() {
         pdfId: page.pdfId, pdfPage: page.pdfPage, pdfPages: page.pages,
         animItemId, lessonPage: label
       });
-    } catch {
-      notify('فایل PDF کتاب همراه این نسخه در دسترس نیست. در نسخهٔ وب پوشهٔ books و در بستهٔ اندروید PDFها همراه برنامه‌اند؛ اگر index-standalone.html را تنها باز کرده‌ای، PDFها همراه آن نیستند.', 'error');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BOOK_PDF_NOT_FOUND') {
+        notify('فایل PDF کتاب همراه این نسخه در دسترس نیست. در نسخهٔ وب پوشهٔ books و در بستهٔ اندروید PDFها همراه برنامه‌اند؛ اگر index-standalone.html را تنها باز کرده‌ای، PDFها همراه آن نیستند.', 'error');
+      } else {
+        notify('نمایش صفحهٔ PDF کتاب ممکن نشد. یک بار دیگر امتحان کن.', 'error');
+      }
     } finally {
       setBusy(false);
     }

@@ -218,10 +218,12 @@ export default function App() {
     if (!trimmed) return;
     const current = stateRef.current;
     const currentElements = activeElements(current.board);
-    const offset = (currentElements.length % 6) * 26;
+    const offset = (currentElements.length % 4) * 24;
+    // A note is a paragraph: its right edge is near the right edge of the board and
+    // the text wraps to the left (see src/lib/boardText.ts).
     const element: BoardElement = {
       id: uid('el'), type: 'text', color: '#1e293b', strokeWidth: 2, visible: true,
-      x: 110 + offset, y: 120 + offset, text: trimmed, fontSize: 30
+      x: 1150 - offset, y: 100 + offset, text: trimmed, fontSize: 30, wrapWidth: 1000
     };
     update({ board: patchActiveElements(current.board, [...currentElements, element]) });
     setActiveTab('board');
