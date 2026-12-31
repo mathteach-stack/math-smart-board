@@ -8,6 +8,7 @@ import {
   TEXTBOOKS, BOOKS_BY_ID, ALL_ITEMS, TYPE_LABELS, type BookId
 } from '../../data/textbook';
 import { renderWorksheetPage, type WorksheetPage } from '../../lib/bookWorksheet';
+import { pdfErrorDetail } from '../../lib/pdfjs';
 import { MathText } from '../../components/MathText';
 import { InfoTip } from '../../components/InfoTip';
 import { QuestionCard } from './QuestionCard';
@@ -86,7 +87,16 @@ export function BookWorksheet() {
     setPadValue('');
     renderWorksheetPage(bookId, page)
       .then((data) => { if (!cancelled) setPageData(data); })
-      .catch(() => { if (!cancelled) { setPageData(null); setLoadError('فایل PDF این کتاب همراه این نسخه در دسترس نیست. در نسخهٔ وب پوشهٔ books و در بستهٔ اندروید PDFها همراه برنامه‌اند؛ اگر index-standalone.html را تنها باز کرده‌ای، PDFها همراه آن نیستند.'); } })
+      .catch((error) => {
+        if (cancelled) return;
+        setPageData(null);
+        if (error instanceof Error && error.message === 'BOOK_PDF_NOT_FOUND') {
+          setLoadError('فایل PDF این کتاب همراه این نسخه در دسترس نیست. در نسخهٔ وب پوشهٔ books و در بستهٔ اندروید PDFها همراه برنامه‌اند؛ اگر index-standalone.html را تنها باز کرده‌ای، PDFها همراه آن نیستند.');
+        } else {
+          console.error('PDF page render failed:', error);
+          setLoadError(`نمایش صفحهٔ PDF کتاب ممکن نشد. یک بار دیگر امتحان کن. (${pdfErrorDetail(error)})`);
+        }
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [bookId, page]);

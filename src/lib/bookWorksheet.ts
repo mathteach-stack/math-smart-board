@@ -1,3 +1,5 @@
+import { PDF_WASM_URL, loadPdfjs } from './pdfjs';
+
 /**
  * Page-by-page interactive worksheet for every page of the bundled textbooks.
  * Each page of the PDF (public/books/<bookId>.pdf) is rendered once to an image and its
@@ -89,13 +91,6 @@ const pageCache = new Map<string, WorksheetPage>();
 const PAGE_CACHE_LIMIT = 10;
 let lastBookId: string | null = null;
 
-async function loadPdfjs() {
-  const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('./pdfWorker');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
-  return pdfjs;
-}
-
 async function openBook(bookId: string): Promise<PdfDocLike> {
   const res = await fetch(`books/${bookId}.pdf`);
   if (!res.ok) throw new Error('BOOK_PDF_NOT_FOUND');
@@ -103,7 +98,7 @@ async function openBook(bookId: string): Promise<PdfDocLike> {
   const head = new TextDecoder('latin1').decode(new Uint8Array(data.slice(0, 5)));
   if (data.byteLength < 1000 || head !== '%PDF-') throw new Error('BOOK_PDF_NOT_FOUND');
   const pdfjs = await loadPdfjs();
-  return (await pdfjs.getDocument({ data }).promise) as unknown as PdfDocLike;
+  return (await pdfjs.getDocument({ data, wasmUrl: PDF_WASM_URL }).promise) as unknown as PdfDocLike;
 }
 
 async function getDoc(bookId: string): Promise<PdfDocLike> {

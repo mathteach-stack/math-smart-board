@@ -91,8 +91,7 @@ export default defineConfig({
   plugins: [react(), standaloneInlinePlugin()],
   resolve: {
     alias: [
-      { find: /^virtual:pwa-register$/, replacement: resolve(root, 'src/lib/swStub.ts') },
-      { find: /^pdfjs-dist\/build\/pdf\.worker\.min\.mjs\?url$/, replacement: resolve(root, 'src/lib/pdfWorker.standalone.ts') }
+      { find: /^virtual:pwa-register$/, replacement: resolve(root, 'src/lib/swStub.ts') }
     ]
   },
   build: {

@@ -11,6 +11,7 @@ import {
   type TBItem, type TBGradeFilter, type TBTypeFilter, type BookId
 } from '../../data/textbook';
 import { uid } from '../../lib/defaults';
+import { pdfErrorDetail } from '../../lib/pdfjs';
 import { listLibraryFiles, saveLibraryFile, type LibraryFileRecord } from '../../lib/storage';
 import type { Grade } from '../../types';
 import { SCENE_KIND_LABELS } from './scenes';
@@ -93,9 +94,14 @@ export function TextbookTab() {
       };
       await saveLibraryFile(record);
       notify(`فایل PDF «${meta.shortTitle}» در حافظهٔ این دستگاه ذخیره شد. از تب «کتابخانه هوشمند» صفحه‌های کتاب را بدون اینترنت ببین.`, 'success');
-    } catch {
-      setPdfNote('فایل PDF همراه این نسخه در دسترس نیست. فایل‌های PDF شش کتاب در نسخهٔ وب (پوشهٔ books در کنار برنامه) و در بستهٔ اندروید همراه برنامه‌اند؛ اگر index-standalone.html را تنها و بدون پوشهٔ books باز کرده‌ای، PDFها همراه آن نیستند.');
-      notify('فایل PDF همراه این نسخه در دسترس نیست.', 'error');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'unavailable') {
+        setPdfNote('فایل PDF همراه این نسخه در دسترس نیست. فایل‌های PDF شش کتاب در نسخهٔ وب (پوشهٔ books در کنار برنامه) و در بستهٔ اندروید همراه برنامه‌اند؛ اگر index-standalone.html را تنها و بدون پوشهٔ books باز کرده‌ای، PDFها همراه آن نیستند.');
+        notify('فایل PDF همراه این نسخه در دسترس نیست.', 'error');
+      } else {
+        console.error('Book PDF import failed:', error);
+        notify(`ذخیرهٔ PDF کتاب ممکن نشد. یک بار دیگر امتحان کن. (${pdfErrorDetail(error)})`, 'error');
+      }
     } finally {
       setPdfBusy(null);
     }

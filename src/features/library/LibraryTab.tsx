@@ -8,6 +8,7 @@ import { uid } from '../../lib/defaults';
 import { Modal } from '../../components/AppModals';
 import { toPersianDigits } from '../../lib/digits';
 import { hasAnyElements } from '../../lib/boardPages';
+import { PDF_WASM_URL, loadPdfjs } from '../../lib/pdfjs';
 import {
   BUILTIN_TEMPLATES, TEMPLATE_CATEGORIES, loadUserTemplates, templateCategoryLabel, templateCategoryIcon,
   type SavedTemplate, type TemplateCategory
@@ -79,18 +80,11 @@ interface PdfDocLike {
   destroy?: () => Promise<void> | void;
 }
 
-async function loadPdfjs() {
-  const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('../../lib/pdfWorker');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
-  return pdfjs;
-}
-
 async function openPdf(data: ArrayBuffer): Promise<PdfDocLike> {
   const pdfjs = await loadPdfjs();
   // pdfjs transfers the buffer to its worker; always pass a copy so the stored record stays usable.
   const copy = data.slice(0);
-  return (await pdfjs.getDocument({ data: copy }).promise) as unknown as PdfDocLike;
+  return (await pdfjs.getDocument({ data: copy, wasmUrl: PDF_WASM_URL }).promise) as unknown as PdfDocLike;
 }
 
 async function extractPdfText(data: ArrayBuffer): Promise<{ text: string; pages: number }> {

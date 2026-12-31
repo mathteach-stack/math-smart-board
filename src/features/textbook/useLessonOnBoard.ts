@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useApp } from '../../context';
+import { pdfErrorDetail } from '../../lib/pdfjs';
 import { renderLessonPageFromBook } from '../../lib/textbookBoard';
 
 /**
@@ -25,7 +26,8 @@ export function useLessonOnBoard() {
       if (error instanceof Error && error.message === 'BOOK_PDF_NOT_FOUND') {
         notify('فایل PDF کتاب همراه این نسخه در دسترس نیست. در نسخهٔ وب پوشهٔ books و در بستهٔ اندروید PDFها همراه برنامه‌اند؛ اگر index-standalone.html را تنها باز کرده‌ای، PDFها همراه آن نیستند.', 'error');
       } else {
-        notify('نمایش صفحهٔ PDF کتاب ممکن نشد. یک بار دیگر امتحان کن.', 'error');
+        console.error('PDF page render failed:', error);
+        notify(`نمایش صفحهٔ PDF کتاب ممکن نشد. یک بار دیگر امتحان کن. (${pdfErrorDetail(error)})`, 'error');
       }
     } finally {
       setBusy(false);

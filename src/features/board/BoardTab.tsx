@@ -23,6 +23,7 @@ import {
   FIRST_PDF_PAGE, clampPdfPage, fitImageSize, lastPdfPage, resizeImageBox, scaleImageBox, stepPdfPage, type Box as FileBox
 } from '../../lib/boardFiles';
 import { getBoardPdf, saveBoardPdf } from '../../lib/storage';
+import { PDF_WASM_URL, loadPdfjs } from '../../lib/pdfjs';
 import { TEXT_LINE_HEIGHT, layoutBoardText, textWrapWidth, wrapBoardText } from '../../lib/boardText';
 
 type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse';
@@ -188,12 +189,10 @@ interface BoardPdfDocLike {
 async function renderBoardPdfPage(pdfId: string, pageNumber: number, scale = 1.6): Promise<{ src: string; width: number; height: number; pages: number }> {
   const record = await getBoardPdf(pdfId);
   if (!record) throw new Error('PDF_NOT_FOUND');
-  const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('../../lib/pdfWorker');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
+  const pdfjs = await loadPdfjs();
   // pdfjs transfers the buffer to its worker; pass a copy so the stored record stays usable.
   const data = record.data.slice(0);
-  const pdf = (await pdfjs.getDocument({ data }).promise) as unknown as BoardPdfDocLike;
+  const pdf = (await pdfjs.getDocument({ data, wasmUrl: PDF_WASM_URL }).promise) as unknown as BoardPdfDocLike;
   try {
     const page = await pdf.getPage(clampPdfPage(pageNumber, pdf.numPages));
     const viewport = page.getViewport({ scale });

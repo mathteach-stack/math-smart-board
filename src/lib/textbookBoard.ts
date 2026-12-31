@@ -1,4 +1,5 @@
 import { uid } from './defaults';
+import { PDF_WASM_URL, loadPdfjs } from './pdfjs';
 import { saveBoardPdf } from './storage';
 
 export interface LessonPageRender {
@@ -34,10 +35,8 @@ export async function renderLessonPageFromBook(bookId: string, pdfPage: number, 
   const head = new TextDecoder('latin1').decode(new Uint8Array(data.slice(0, 5)));
   if (data.byteLength < 1000 || head !== '%PDF-') throw new Error('BOOK_PDF_NOT_FOUND');
 
-  const pdfjs = await import('pdfjs-dist');
-  const workerModule = await import('./pdfWorker');
-  pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
-  const pdf = (await pdfjs.getDocument({ data: data.slice(0) }).promise) as unknown as PdfDocLike;
+  const pdfjs = await loadPdfjs();
+  const pdf = (await pdfjs.getDocument({ data: data.slice(0), wasmUrl: PDF_WASM_URL }).promise) as unknown as PdfDocLike;
   const pages = pdf.numPages;
   const target = Math.max(1, Math.min(pages, Math.round(pdfPage) || 1));
   try {

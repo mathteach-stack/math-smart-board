@@ -1,3 +1,4 @@
+import './lib/polyfills';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import '@fontsource/vazirmatn/400.css';
