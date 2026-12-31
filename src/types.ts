@@ -134,7 +134,7 @@ export interface GeometryState {
 
 /** Saved teaching position of the textbook tab (restored with autosave and projects). */
 export interface TextbookSessionState {
-  view: 'library' | 'lesson' | 'dashboard';
+  view: 'library' | 'lesson' | 'dashboard' | 'pages';
   grade: TBGradeFilter;
   bookId: string;
   chapterNo: number | 'all';

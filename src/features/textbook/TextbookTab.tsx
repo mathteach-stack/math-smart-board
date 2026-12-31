@@ -19,6 +19,7 @@ import { ActivityCard } from './ActivityCard';
 import { LessonTeaching } from './LessonTeaching';
 import { InfoTip } from '../../components/InfoTip';
 import { useLessonOnBoard } from './useLessonOnBoard';
+import { BookWorksheet } from './BookWorksheet';
 
 const num = (v: number | string) => toPersianDigits(String(v));
 
@@ -32,7 +33,7 @@ export function TextbookTab() {
   const { state, update, addBoardTex, addBoardNote, openConceptAnimation, notify } = useApp();
   const { busy: pageBusy, send: sendPageToBoard } = useLessonOnBoard();
   const view = state.textbook.view;
-  const setView = (next: 'library' | 'lesson' | 'dashboard') => {
+  const setView = (next: 'library' | 'lesson' | 'dashboard' | 'pages') => {
     update({ textbook: { ...state.textbook, view: next, workspaceOpen: false } });
   };
 
@@ -149,10 +150,15 @@ export function TextbookTab() {
           <button type="button" role="tab" aria-selected={view === 'dashboard'} className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}>
             <LayoutDashboard size={16} /> گزارش پردازش و تکمیل کتاب‌ها
           </button>
+          <button type="button" role="tab" aria-selected={view === 'pages'} className={view === 'pages' ? 'active' : ''} onClick={() => setView('pages')}>
+            <FileText size={16} /> کاربرگ صفحه‌به‌صفحهٔ کتاب
+          </button>
         </div>
       </div>
 
-      {view === 'lesson' ? (
+      {view === 'pages' ? (
+        <BookWorksheet />
+      ) : view === 'lesson' ? (
         <LessonTeaching />
       ) : view === 'library' ? (
         <>
